@@ -220,7 +220,7 @@ const PotentialTenantManagement: React.FC = () => {
 
       {/* Add/Edit Modal */}
       {isModalOpen && (
-        <Modal isOpen={isModalOpen} onClose={closeModal} title={editingId ? '編輯潛在客戶' : '新增潛在客戶'} size="lg">
+        <Modal drawer isOpen={isModalOpen} onClose={closeModal} title={editingId ? '編輯潛在客戶' : '新增潛在客戶'} size="lg">
           <form onSubmit={handleSubmit} className="space-y-2">
             <FormGroup title="基本資訊">
               <Input 

@@ -282,7 +282,7 @@ const RepairRequestManagement: React.FC = () => {
 
       {/* Add/Edit Modal */}
       {isModalOpen && (
-        <Modal isOpen={isModalOpen} onClose={closeModal} title={editingId ? '編輯報修請求' : '新增報修請求'} size="xl">
+        <Modal drawer isOpen={isModalOpen} onClose={closeModal} title={editingId ? '編輯報修請求' : '新增報修請求'} size="xl">
           <form onSubmit={handleSubmit} className="space-y-2">
             <FormGroup title="報修資訊">
               <Input label="報修日期" name="requestDate" type="date" value={currentRequest.requestDate} onChange={handleInputChange} required />

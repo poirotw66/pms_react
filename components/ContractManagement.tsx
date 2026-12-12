@@ -597,7 +597,7 @@ const ContractManagement: React.FC = () => {
 
       {/* Add/Edit Modal */}
       {isModalOpen && (
-        <Modal isOpen={isModalOpen} onClose={closeModal} title={editingId ? '編輯合約' : '新增合約'} size="xl">
+        <Modal drawer isOpen={isModalOpen} onClose={closeModal} title={editingId ? '編輯合約' : '新增合約'} size="xl">
           <form onSubmit={handleSubmit} className="space-y-2">
             <FormGroup title="合約基本資訊">
               <Input
@@ -1033,7 +1033,7 @@ const ContractManagement: React.FC = () => {
 
       {/* Payment Modal */}
       {isPaymentModalOpen && currentContract && (
-        <Modal isOpen={isPaymentModalOpen} onClose={() => setIsPaymentModalOpen(false)} title={editingPaymentRecordId ? "編輯收款記錄" : "新增收款記錄"} size="md">
+        <Modal drawer isOpen={isPaymentModalOpen} onClose={() => setIsPaymentModalOpen(false)} title={editingPaymentRecordId ? "編輯收款記錄" : "新增收款記錄"} size="md">
           <div className="space-y-4">
             <p className="text-sm text-surface-300">
               請勾選「已確認收款」才會扣抵。自動分攤優先抵當期，再補最早欠款及預繳。年繳自動比對應收日前後 30 天內的排程。

@@ -221,7 +221,7 @@ const TenantManagement: React.FC = () => {
 
       {/* Add/Edit Modal */}
       {isModalOpen && (
-        <Modal 
+        <Modal drawer
           isOpen={isModalOpen} 
           onClose={closeModal} 
           title={editingId ? '編輯承租人' : '新增承租人'} 

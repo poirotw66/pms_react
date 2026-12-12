@@ -1,9 +1,13 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useData } from '../contexts/DataContext.tsx';
+import { useToday } from './useToday.ts';
+import { startOfDay } from '../lib/dates.ts';
 import { dashboardTasks } from '../lib/tasks.ts';
 
-export function TaskCenter({ today }: { today: Date }) {
+export function TaskCenter({ today: provided }: { today?: Date }) {
+  const day = useToday();
+  const today = useMemo(() => provided ?? startOfDay(day), [provided, day]);
   const { data } = useData();
   const { upcoming, tasks } = useMemo(() => dashboardTasks(data, today), [data, today]);
   const [filter, setFilter] = useState('');
@@ -27,7 +31,7 @@ export function TaskCenter({ today }: { today: Date }) {
           </button>
         ))}
       </div>
-      <div className="max-h-64 overflow-auto">
+      <div className={provided ? 'max-h-64 overflow-auto' : ''}>
         {!visible.length && <p className="text-surface-400 text-sm">目前沒有符合的待辦。</p>}
         {visible.map((t, i) => (
           <Link

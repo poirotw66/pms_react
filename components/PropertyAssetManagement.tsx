@@ -244,7 +244,7 @@ const PropertyAssetManagement: React.FC = () => {
 
       {/* Add/Edit Modal */}
       {isModalOpen && (
-        <Modal isOpen={isModalOpen} onClose={closeModal} title={editingId ? '編輯資產' : '新增資產'} size="lg">
+        <Modal drawer isOpen={isModalOpen} onClose={closeModal} title={editingId ? '編輯資產' : '新增資產'} size="lg">
           <form onSubmit={handleSubmit} className="space-y-2">
             <FormGroup title="基本資訊">
               <Select 

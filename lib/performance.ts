@@ -48,24 +48,19 @@ function totals(entries: Entries) {
   };
 }
 
+export function monthlyTotals(entries: Entries, year: string) {
+  return Array.from({ length: 12 }, (_, index) => {
+    const month = year + '-' + String(index + 1).padStart(2, '0');
+    return { month, ...totals(entries.filter((row) => row.date.startsWith(month))) };
+  });
+}
+
 export function annualRows(entries: Entries, year: string) {
   const rows: (string | number)[][] = [
     ['年月', '租金收入含抵租', '押金抵租', '支出', '其中維修', '貸款本金', '貸款利息', '收支差額', '現金流'],
   ];
-  for (let m = 1; m <= 13; m++) {
-    const month = year + '-' + String(m).padStart(2, '0');
-    const t = totals(m === 13 ? entries : entries.filter((r) => r.date.startsWith(month)));
-    rows.push([
-      m === 13 ? year + ' 合計' : month,
-      t.rent,
-      t.offset,
-      t.cost,
-      t.repairs,
-      t.principal,
-      t.interest,
-      t.net,
-      t.cash,
-    ]);
+  for (const t of [...monthlyTotals(entries, year), { month: year + ' 合計', ...totals(entries) }]) {
+    rows.push([t.month, t.rent, t.offset, t.cost, t.repairs, t.principal, t.interest, t.net, t.cash]);
   }
   return rows;
 }

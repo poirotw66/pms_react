@@ -1,3 +1,4 @@
+import { CashFlow, Comparison } from './FinanceInsights.tsx';
 import { annualRows, performance } from '../lib/performance.ts';
 import React, { useState } from 'react';
 import { useData } from '../contexts/DataContext.tsx';
@@ -9,7 +10,7 @@ import { Expense, Property } from '../types.ts';
 import { duplicateReceipts } from '../lib/payments.ts';
 
 const categories = ['管理費', '水電瓦斯', '房屋稅', '地價稅', '保險', '貸款本金', '貸款利息', '裝修', '其他'];
-const money = (n: number) => '$' + n.toLocaleString();
+const money = (n: number) => (n < 0 ? '−$' : '$') + Math.abs(n).toLocaleString('zh-TW');
 const fields = [
   ['purchased', '購入日期', 'date'],
   ['price', '購入價格', 'number'],
@@ -82,8 +83,15 @@ export default function Finance() {
   const valuationData = valuation(properties);
   const year = period.slice(0, 4);
   const all = ledger(data, year, id);
-  const ranking = React.useMemo(()=>performance(data,year,id,today),[data,year,id,today]);
-  const percent = (v?:number) => v == null ? '—' : (v*100).toFixed(2)+'%';
+  const ranking = React.useMemo(() => performance(data, year, id, today), [data, year, id, today]);
+  const [showLedger, setShowLedger] = useState(false);
+  const details = React.useRef<HTMLDivElement>(null);
+  const openMonth = (month: string) => {
+    setPeriod(month);
+    setAnnual(false);
+    setShowLedger(true);
+    details.current?.scrollIntoView({ block: 'start' });
+  };
   const rows = all.filter((r) => annual || r.date.startsWith(period));
   const income = rows.reduce((s, r) => s + r.income, 0);
   const cost = rows.reduce((s, r) => s + r.expense, 0);
@@ -127,23 +135,27 @@ export default function Finance() {
       alert('Excel 匯出失敗，請確認網路或選擇 CSV。');
     }
   }
-  function exportRows(summary=false) {
+  function exportRows(summary = false) {
     if (!confirm('將下載未加密的 CSV 收支明細，請妥善保存。')) return;
-    const text = csv(summary ? annualRows(all,year) : [
-      ['日期', '物件編號', '分類', '收入', '支出', '備註'],
-      ...rows.map((r) => [
-        r.date,
-        data.properties.find((p) => p.id === r.propertyId)?.propertyInternalId ?? '未知',
-        r.category,
-        r.income,
-        r.expense,
-        r.note,
-      ]),
-    ]);
+    const text = csv(
+      summary
+        ? annualRows(all, year)
+        : [
+            ['日期', '物件編號', '分類', '收入', '支出', '備註'],
+            ...rows.map((r) => [
+              r.date,
+              data.properties.find((p) => p.id === r.propertyId)?.propertyInternalId ?? '未知',
+              r.category,
+              r.income,
+              r.expense,
+              r.note,
+            ]),
+          ],
+    );
     const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'pms-' + (summary ? year+'-summary' : annual ? year : period) + '.csv';
+    link.download = 'pms-' + (summary ? year + '-summary' : annual ? year : period) + '.csv';
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
@@ -160,8 +172,47 @@ export default function Finance() {
       setDraft(undefined);
   }
   return (
-    <div className="p-4 lg:p-8 space-y-5">
-      <div className="flex flex-wrap items-center gap-3">
+    <div className="work-page space-y-5">
+      <div className="page-heading">
+        <h2>財務總覽</h2>
+        <div className="flex gap-2">
+          <select
+            className="work-input"
+            aria-label="匯出報表"
+            value=""
+            onChange={(e) => {
+              const type = e.target.value;
+              if (type === 'xlsx') void exportWorkbook();
+              else if (type) exportRows(type === 'summary');
+            }}
+          >
+            <option value="" disabled>
+              匯出報表
+            </option>
+            <option value="xlsx" disabled={!rows.length}>
+              Excel 明細
+            </option>
+            <option value="csv" disabled={!rows.length}>
+              CSV 明細
+            </option>
+            <option value="summary" disabled={!all.length}>
+              {year} 年度彙總 CSV
+            </option>
+          </select>
+          <Button
+            className="whitespace-nowrap"
+            disabled={!options.length}
+            onClick={() => {
+              setTarget(id || options[0].value);
+              setShowLedger(true);
+              setDraft({ id: crypto.randomUUID(), category: categories[0], amount: 0, date: today });
+            }}
+          >
+            新增支出
+          </Button>
+        </div>
+      </div>
+      <div className="finance-filters flex flex-wrap items-center gap-3">
         <select
           aria-label="物件篩選"
           className="max-w-full p-3 rounded-xl bg-surface-800"
@@ -185,127 +236,110 @@ export default function Finance() {
         <label>
           <input type="checkbox" checked={annual} onChange={(e) => setAnnual(e.target.checked)} /> 全年
         </label>
-        <Button
-          disabled={!options.length}
-          onClick={() => {
-            setTarget(id || options[0].value);
-            setDraft({ id: crypto.randomUUID(), category: categories[0], amount: 0, date: today });
-          }}
-        >
-          新增支出
-        </Button>
-        <Button variant="secondary" disabled={!rows.length} onClick={exportWorkbook}>
-          匯出 Excel
-        </Button>
-        <Button variant="secondary" disabled={!rows.length} onClick={()=>exportRows()}>
-          匯出 CSV
-        </Button>
-        <Button variant="secondary" disabled={!all.length} onClick={()=>exportRows(true)}>
-          {year} 年度彙總 CSV
-        </Button>
       </div>
-      <div className="grid gap-3 sm:grid-cols-3">
-        {Object.entries({
-          房產估值: valuationData.value,
-          剩餘本金: valuationData.debt,
-          房產淨值: valuationData.equity,
-          租金收入: income,
-          支出: cost,
-          收支差額: income - cost,
-        }).map(([title, n], i) => (
-          <div key={title} className="glass-card rounded-2xl p-4">
-            <p className="text-xs text-surface-400">
-              {title} · {i < 3 ? '目前' : annual ? year : period}
-            </p>
-            <strong className="text-xl break-all">{i < 3 && !valuationData.count ? '—' : money(n)}</strong>
-          </div>
-        ))}
-      </div>
-      <p className="text-xs text-surface-400">
-        估值與負債僅合計兩者都已填寫的持有物件，尚缺 {valuationData.missing}{' '}
-        間。請從物件編輯填寫。收支含押金抵租、設備購入及已登錄的還款，不含買賣房產價款。固定支出依設定日期入帳。
-      </p>
-      {duplicateReceipts(data.contracts).size > 0 && (
-        <p className="text-warning-400">有重複收款待核對，目前統計包含原始紀錄。</p>
-      )}
-      <section className="glass-card rounded-2xl p-5 space-y-3">
-        <h2 className="font-semibold">{year} 年獲利排名 · 按營運淨收益</h2>
-        {ranking.map(({p,rent,net,operating,netYield,cash,repairShare,vacancy,loss,roi},index) => {
-          const f = p.finance;
-          return (
-            <div key={p.id} className="grid sm:grid-cols-2 gap-1 text-sm py-2 border-t border-white/5">
-              <p>
-                <strong className="text-primary-400">#{index+1} · {p.propertyInternalId}</strong> · {p.address}
-              </p>
-              <p>
-                租金 {money(rent)} · 差額 {money(net)} · 毛收益率{' '}
-                {f?.price ? ((100 * rent) / f.price).toFixed(2) + '%' : '—'}
-              </p>
-              <p>營運淨收益 {money(operating)} · 淨收益率 {percent(netYield)}</p>
-              <p>還貸後現金流 {money(cash)} · 維修占比 {percent(repairShare)}</p>
-              <p>空置率 {percent(vacancy)} · 估計損失 {loss==null?'—':money(loss)}</p>
-              <p>截至今日累積報酬率 {percent(roi)}</p>
-              {f && (
-                <p className="text-surface-400 sm:col-span-2">
-                  {f.status || '出租用'} · 購入 {f.price != null ? money(f.price) : '—'} · 估值{' '}
-                  {f.value != null ? money(f.value) : '—'} · 增值{' '}
-                  {f.price != null && f.value != null ? money(f.value - f.price) : '—'} · 本金{' '}
-                  {f.principal != null ? money(f.principal) : '—'}
-                </p>
-              )}
-            </div>
-          );
-        })}
-        <details className="text-xs text-surface-400 leading-relaxed">
-          <summary className="cursor-pointer">計算方式與缺少資料的影響</summary>
-          <p>毛／淨收益率為當年租金／營運淨收益各自除以購入價，未年化。營運支出不含貸款本息與購入設備。維修占比為維修費除以租金。</p>
-          <p>現金流從收支差額扣除押金抵租，只計已登錄的貸款本息。累積報酬率以購入至今的收支差額加回已還本金與目前增值，再除以購入價，未含買賣費用。</p>
-          <p>出租物件按該年購入後持有日數計算未出租比例。空置損失以最近租約的月租乘 12 再除以 365 估算每日損失。缺資料顯示「—」，未登錄的收支及租期會影響估算。</p>
-        </details>
-      </section>
-      <section className="glass-card rounded-2xl p-5 space-y-3">
-        <h2 className="font-semibold">收支明細 · {rows.length} 筆</h2>
-        {rows.map((r, i) => (
-          <div key={i} className="flex flex-wrap gap-2 justify-between text-sm border-t border-white/5 pt-3">
-            <span>
-              {r.date} · {data.properties.find((p) => p.id === r.propertyId)?.propertyInternalId} ·{' '}
-              {r.category} · {r.note}
+      <section className="finance-totals panel">
+        {Object.entries({ 租金收入: income, 支出: cost, 收支差額: income - cost }).map(([label, n]) => (
+          <div key={label}>
+            <span className="dim">
+              {label} · {annual ? year : period}
             </span>
-            <strong className={r.income ? 'text-primary-400' : 'text-surface-300'}>
-              {r.income ? '+' : '−'}
-              {money(r.income || r.expense)}
+            <strong className={n < 0 ? 'negative' : label === '收支差額' ? 'positive' : ''}>
+              {money(n)}
             </strong>
           </div>
         ))}
-        <details>
-          <summary className="cursor-pointer text-sm text-surface-400">
-            手動與固定支出設定（全部日期）
-          </summary>
-          {properties.map((p) =>
-            p.expenses?.map((x) => (
-              <div key={x.id} className="flex flex-wrap gap-2 text-sm my-3">
-                {p.propertyInternalId} · {x.date} {x.through && '每月到 ' + x.through} · {x.category} ·{' '}
-                {money(x.amount)}
-                <button
-                  className="text-danger-400"
-                  onClick={() => {
-                    if (confirm('確定移除這筆設定及其全部歷史支出？'))
-                      setProperties(
-                        data.properties.map((q) =>
-                          p === q ? { ...p, expenses: p.expenses?.filter((a) => a !== x) } : q,
-                        ),
-                      );
-                  }}
-                >
-                  移除
-                </button>
-              </div>
-            )),
-          )}
-        </details>
       </section>
+      <details className="panel help-text">
+        <summary>
+          目前房產淨值　{valuationData.count ? money(valuationData.equity) : '待補估值與貸款資料'}　·　已計入{' '}
+          {valuationData.count} 間
+        </summary>
+        <p>
+          估值 {money(valuationData.value)} · 剩餘本金 {money(valuationData.debt)}
+          。僅計入兩者都已填寫的持有物件，尚缺 {valuationData.missing} 間，請從物件編輯填寫。
+        </p>
+        <p>
+          收支差額含押金抵租、設備購入及已登錄的還款，不含買賣房產價款。固定支出依設定日期入帳。現金流另扣除押金抵租。
+        </p>
+      </details>
+      {duplicateReceipts(data.contracts).size > 0 && (
+        <p className="caution">有重複收款待核對，目前統計包含原始紀錄。</p>
+      )}
+      <CashFlow entries={all} today={today} year={year} select={openMonth} />
+      <div className="work-tabs panel scroll-mt-24" ref={details}>
+        <button aria-pressed={!showLedger} onClick={() => setShowLedger(false)}>
+          投資績效
+        </button>
+        <button aria-pressed={showLedger} onClick={() => setShowLedger(true)}>
+          收支明細 · {annual ? year : period}
+        </button>
+      </div>
+      {!showLedger && (
+        <section className="panel side-panel space-y-4">
+          <Comparison ranking={ranking} year={year} />
+          <details className="text-xs text-surface-400 leading-relaxed">
+            <summary className="cursor-pointer">計算方式與缺少資料的影響</summary>
+            <p>
+              毛／淨收益率為當年租金／營運淨收益各自除以購入價，未年化。營運支出不含貸款本息與購入設備。維修占比為維修費除以租金。
+            </p>
+            <p>
+              現金流從收支差額扣除押金抵租，只計已登錄的貸款本息。累積報酬率以購入至今的收支差額加回已還本金與目前增值，再除以購入價，未含買賣費用。
+            </p>
+            <p>
+              出租物件按該年購入後持有日數計算未出租比例。空置損失以最近租約的月租乘 12 再除以 365
+              估算每日損失。缺資料顯示「—」，未登錄的收支及租期會影響估算。
+            </p>
+          </details>
+        </section>
+      )}
+      {showLedger && (
+        <section className="glass-card rounded-2xl p-5 space-y-3">
+          <h2 className="font-semibold">收支明細 · {rows.length} 筆</h2>
+          {rows.map((r, i) => (
+            <div
+              key={i}
+              className="flex flex-wrap gap-2 justify-between text-sm border-t border-white/5 pt-3"
+            >
+              <span>
+                {r.date} · {data.properties.find((p) => p.id === r.propertyId)?.propertyInternalId} ·{' '}
+                {r.category} · {r.note}
+              </span>
+              <strong className={r.income ? 'text-primary-400' : 'text-surface-300'}>
+                {r.income ? '+' : '−'}
+                {money(r.income || r.expense)}
+              </strong>
+            </div>
+          ))}
+          <details>
+            <summary className="cursor-pointer text-sm text-surface-400">
+              手動與固定支出設定（全部日期）
+            </summary>
+            {properties.map((p) =>
+              p.expenses?.map((x) => (
+                <div key={x.id} className="flex flex-wrap gap-2 text-sm my-3">
+                  {p.propertyInternalId} · {x.date} {x.through && '每月到 ' + x.through} · {x.category} ·{' '}
+                  {money(x.amount)}
+                  <button
+                    className="text-danger-400"
+                    onClick={() => {
+                      if (confirm('確定移除這筆設定及其全部歷史支出？'))
+                        setProperties(
+                          data.properties.map((q) =>
+                            p === q ? { ...p, expenses: p.expenses?.filter((a) => a !== x) } : q,
+                          ),
+                        );
+                    }}
+                  >
+                    移除
+                  </button>
+                </div>
+              )),
+            )}
+          </details>
+        </section>
+      )}
       {draft && (
-        <Modal isOpen onClose={() => setDraft(undefined)} title="新增支出">
+        <Modal drawer isOpen onClose={() => setDraft(undefined)} title="新增支出">
           <form onSubmit={save}>
             <Select
               label="物件"

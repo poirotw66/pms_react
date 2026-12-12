@@ -276,7 +276,7 @@ const PropertyManagement: React.FC = () => {
 
       {/* Add/Edit Modal */}
       {isModalOpen && (
-        <Modal isOpen={isModalOpen} onClose={closeModal} title={editingId ? '編輯物件' : '新增物件'} size="2xl">
+        <Modal drawer isOpen={isModalOpen} onClose={closeModal} title={editingId ? '編輯物件' : '新增物件'} size="2xl">
           <form onSubmit={handleSubmit} className="space-y-2">
             <FormGroup title="基本資訊">
               <Input label="物件編號" name="propertyInternalId" value={currentProperty.propertyInternalId} onChange={handleInputChange} placeholder="例：A001" required />
@@ -386,7 +386,7 @@ const PropertyManagement: React.FC = () => {
 
       {/* Add Repair Record Modal */}
       {showAddRepairModal && (
-        <Modal isOpen={showAddRepairModal} onClose={() => setShowAddRepairModal(false)} title="新增維修紀錄" size="lg">
+        <Modal drawer isOpen={showAddRepairModal} onClose={() => setShowAddRepairModal(false)} title="新增維修紀錄" size="lg">
           <div className="space-y-4">
             <Input label="維修申請日期" name="requestDate" type="date" value={currentRepairRecord.requestDate || ''} onChange={handleRepairRecordChange} required />
             <TextArea label="維修項目/工作內容" name="itemDescription" value={currentRepairRecord.itemDescription || ''} onChange={handleRepairRecordChange} placeholder="詳細描述維修內容" required />
