@@ -1,3 +1,4 @@
+import { Attachments } from './Attachments.tsx';
 import { PropertyFields } from './Finance.tsx';
 import { localDate } from '../lib/dates.ts';
 import { PropertySummary } from './PropertySummary.tsx';
@@ -26,7 +27,11 @@ const PropertyManagement: React.FC = () => {
   const [showAddRepairModal, setShowAddRepairModal] = useState(false);
 
   useEffect(() => {
-    if (searchParams.get('action') === 'add') {
+    const target = properties.find(item => item.id === searchParams.get('view'));
+    if (target) {
+      openViewModal(target);
+      setSearchParams({}, { replace: true });
+    } else if (searchParams.get('action') === 'add') {
       openModal(); 
       const newSearchParams = new URLSearchParams(searchParams);
       newSearchParams.delete('action');
@@ -121,6 +126,7 @@ const PropertyManagement: React.FC = () => {
       vendorStaff: currentRepairRecord.vendorStaff || '',
       cost: currentRepairRecord.cost || 0,
       completionDate: currentRepairRecord.completionDate || '',
+      attachments: currentRepairRecord.attachments,
       notes: currentRepairRecord.notes || '',
     };
     setCurrentProperty(prev => ({
@@ -359,6 +365,7 @@ const PropertyManagement: React.FC = () => {
                             {record.cost > 0 && <span className="ml-3">費用：${record.cost.toLocaleString()}</span>}
                           </p>
                         </div>
+                        <Attachments items={record.attachments} title="維修照片與收據" change={attachments=>setCurrentProperty(p=>({...p,repairHistory:p.repairHistory.map(r=>r.id===record.id?{...r,attachments}:r)}))}/>
                         <Button type="button" variant="ghost" size="sm" onClick={() => removeRepairRecordFromProperty(record.id)}>
                           <DeleteIcon className="w-4 h-4 text-danger-400" />
                         </Button>
@@ -386,6 +393,7 @@ const PropertyManagement: React.FC = () => {
             <Input label="維修廠商/人員" name="vendorStaff" value={currentRepairRecord.vendorStaff || ''} onChange={handleRepairRecordChange} placeholder="例：XXX水電行" />
             <Input label="維修費用 (NT$)" name="cost" type="number" value={currentRepairRecord.cost || ''} onChange={handleRepairRecordChange} placeholder="請輸入費用" />
             <Input label="維修完成日期" name="completionDate" type="date" value={currentRepairRecord.completionDate || ''} onChange={handleRepairRecordChange} />
+            <Attachments items={currentRepairRecord.attachments} title="維修照片與收據" change={attachments=>setCurrentRepairRecord(r=>({...r,attachments}))}/>
             <TextArea label="備註" name="notes" value={currentRepairRecord.notes || ''} onChange={handleRepairRecordChange} placeholder="其他備註事項" />
             <div className="flex justify-end gap-3 pt-4 border-t border-white/5">
               <Button variant="ghost" onClick={() => setShowAddRepairModal(false)}>取消</Button>
@@ -478,6 +486,7 @@ const PropertyManagement: React.FC = () => {
                           <span className="text-surface-300">{record.cost ? `$${record.cost.toLocaleString()}` : '-'}</span>
                         </div>
                       </div>
+                      <Attachments items={record.attachments}/>
                       {record.notes && (
                         <p className="mt-2 text-xs text-surface-400">備註：{record.notes}</p>
                       )}

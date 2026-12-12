@@ -28,7 +28,7 @@ function sharedRequest(request) {
   try {
     const { id, email } = sharedAccess_();
     if (request.action !== 'read' && request.expectedAccount !== email) throw new Error('FORBIDDEN');
-    const result = syncSpreadsheet_(id, request);
+    const result = syncSpreadsheet_(id, { action: request.action, revision: request.revision, payload: request.payload, expectedAccount: request.expectedAccount, actor: email });
     return { email, result };
   } catch (err) {
     // Keep spreadsheet identifiers, cell contents and exception details on the server.

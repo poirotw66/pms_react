@@ -26,10 +26,10 @@ function linkAccess_(token) {
 function sharedRequest(request) {
   try {
     const { id, label } = linkAccess_(request && request.token);
-    if (request.action !== 'read' && (request.action !== 'bulkSync' || request.expectedAccount !== label)) {
+    if (request.action !== 'read' && (!['bulkSync', 'history'].includes(request.action) || request.expectedAccount !== label)) {
       throw new Error('FORBIDDEN');
     }
-    return { email: label, result: syncSpreadsheet_(id, request) };
+    return { email: label, result: syncSpreadsheet_(id, { action: request.action, revision: request.revision, payload: request.payload, expectedAccount: request.expectedAccount, actor: label }) };
   } catch (error) {
     const known = ['CONFLICT', 'FORBIDDEN', 'INVALID_HEADER', 'INVALID_ROW', 'EMPTY_OVERWRITE', 'ROW_TOO_LONG'];
     return { error: known.includes(error.message) ? error.message : 'SYNC_FAILED' };

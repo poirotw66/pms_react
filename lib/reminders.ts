@@ -1,3 +1,4 @@
+import { taxTasks } from './tasks.ts';
 import type { BackupData } from '../services/backup.ts';
 import { RepairRequestStatus } from '../types.ts';
 import { daysBetween, localDate, startOfDay } from './dates.ts';
@@ -11,7 +12,10 @@ export function digest(data: BackupData, date: Date) {
   const day = localDate(date);
   const remaining = (s: string) => daysBetween(date, startOfDay(s));
   const periods = data.contracts.flatMap((c) => calculateRentPeriods(c, date)).filter((p) => p.balance > 0);
+  const taxes = taxTasks(data,date);
   const counts = [
+    ['房屋稅待核對',taxes.filter(t=>t.category==='房屋稅').length],
+    ['地價稅待核對',taxes.filter(t=>t.category==='地價稅').length],
     [
       '三天內到期的租金',
       periods.filter((p) => daysBetween(date, p.dueDate) >= 0 && daysBetween(date, p.dueDate) <= 3).length,

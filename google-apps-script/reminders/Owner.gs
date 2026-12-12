@@ -6,10 +6,11 @@ function ownerDigest() {
   if (Session.getScriptTimeZone() !== 'Asia/Taipei') throw new Error('INVALID_TIMEZONE');
   const book = SpreadsheetApp.openById(props.getProperty('SPREADSHEET_ID'));
   const data = {};
-  for (const name of ['contracts', 'individualAssets', 'repairRequests']) {
+  for (const name of ['properties', 'contracts', 'individualAssets', 'repairRequests']) {
     const sheet = book.getSheetByName(name);
     if (!sheet) throw new Error('MISSING_TABLE');
     const rows = sheet.getRange(1, 1, Math.max(1, sheet.getLastRow()), 1).getValues();
+    if (rows.length === 1 && !rows[0][0]) { data[name] = []; continue; }
     if (rows[0][0] !== 'data') throw new Error('INVALID_HEADER');
     data[name] = rows.slice(1).map(row => JSON.parse(row[0]));
   }

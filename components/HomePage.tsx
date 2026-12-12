@@ -1,3 +1,4 @@
+import { TaskCenter } from './TaskCenter.tsx';
 import { annualIssue, heldDeposit } from '../lib/leases.ts';
 import { summarize } from '../lib/portfolio.ts';
 import { duplicateReceipts } from '../lib/payments.ts';
@@ -68,6 +69,7 @@ const HomePage: React.FC = () => {
       })
       .filter(item => item.periods.length > 0)
       .sort((a, b) => {
+        if (a.totalAmount !== b.totalAmount) return b.totalAmount - a.totalAmount;
         const dueDiff = (a.earliestDueDate?.getTime() || 0) - (b.earliestDueDate?.getTime() || 0);
         if (dueDiff !== 0) return dueDiff;
         return getTenantName(a.contract.tenantId).localeCompare(getTenantName(b.contract.tenantId));
@@ -237,13 +239,15 @@ const HomePage: React.FC = () => {
           <span className="text-sm text-surface-300">待入住 {futureLeases} 份合約 · 目前空置 {totals.vacant} 間 · 出租率 {totals.rentable ? Math.round(100 * (1 - totals.vacant / totals.rentable)) + '%' : '—'}</span>
         </div>
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          {Object.entries({'本月應收': totals.due, '本月入帳': totals.received, '本月各期餘額': totals.outstanding, '累計到期未收': totals.arrears}).map(([label, value]) =>
+          {Object.entries({'本月應收': totals.due, '本月實收': totals.received - totals.offsets, '本月各期餘額': totals.outstanding, '累計到期未收': totals.arrears}).map(([label, value]) =>
             <div key={label}><p className="text-xs text-surface-400">{label}</p>
               <strong className={label === '累計到期未收' && value ? 'text-danger-400 text-xl' : 'text-white text-xl'}>${value.toLocaleString()}</strong>
             </div>)}
         </div>
-        <p className="text-xs text-surface-400 mt-4">入帳按實收日期統計，含補繳與預繳。各期餘額依應收日統計，含本月尚未到期的租金。</p>
+        <p className="text-primary-400 mt-4">本月收繳率 · {totals.due ? ((1-totals.outstanding/totals.due)*100).toFixed(1)+'%' : '無應收'}（按本月應收期別）</p>
+        <p className="text-xs text-surface-400 mt-2">實收按收款日期統計，含補繳與預繳。另有押金抵租 ${totals.offsets.toLocaleString()}，計入收繳率。各期餘額依應收日統計，含本月尚未到期的租金。</p>
       </section>
+      <TaskCenter today={today} />
       {/* Main Content Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Expiring Contracts Card */}
@@ -345,7 +349,7 @@ const HomePage: React.FC = () => {
                 <ExclamationTriangleIcon className="w-5 h-5 text-danger-400" />
               </div>
               <div>
-                <h2 className="text-lg font-semibold text-white">租金尚未繳交</h2>
+                <h2 className="text-lg font-semibold text-white">欠租排行 · 依合約</h2>
                 <p className="text-xs text-surface-500">截至今天尚未收齊，含已到期合約</p>
               </div>
             </div>
@@ -378,7 +382,7 @@ const HomePage: React.FC = () => {
                         {earliestDueDate && (
                           <p className="text-xs text-danger-400">
                             <span className="text-surface-500">最早應收日：</span>
-                            {formatDate(earliestDueDate)}
+                            {formatDate(earliestDueDate)} · {daysBetween(earliestDueDate,today) ? '逾期 '+daysBetween(earliestDueDate,today)+' 天' : '今日到期'}
                           </p>
                         )}
                       </div>

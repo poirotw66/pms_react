@@ -1,3 +1,5 @@
+import { downloadReceipt } from '../lib/receipt.ts';
+import { Attachments } from './Attachments.tsx';
 import { LeaseActions } from './LeaseActions.tsx';
 import { annualIssue, annualTotal, editIssue, heldDeposit, removeReceipt, updateAnnualDefault } from '../lib/leases.ts';
 import { rateAt } from '../lib/rentPeriods.ts';
@@ -259,7 +261,7 @@ const ContractManagement: React.FC = () => {
     try {
       updatedContract = recordPayment(currentContract, {
         id: editingPaymentRecordId ?? crypto.randomUUID(), paymentDate, amount,
-        method: method || '轉帳', isConfirmed: !!isConfirmed, periodNumber,
+        attachments: currentPaymentRecord.attachments, method: method || '轉帳', isConfirmed: !!isConfirmed, periodNumber,
       });
     } catch (error) {
       return alert((error as Error).message);
@@ -647,6 +649,7 @@ const ContractManagement: React.FC = () => {
 
             <Input name="handover" label="入住點交紀錄" value={currentContract.handover ?? ''} onChange={handleInputChange}/>
             <Input name="evidence" type="url" pattern="https://.+" label="合約或照片連結（限私人分享）" value={currentContract.evidence ?? ''} onChange={handleInputChange}/>
+            <Attachments items={currentContract.attachments} title="合約 PDF" change={attachments=>setCurrentContract(c=>({...c,attachments}))}/>
             {currentContract.renewedFrom && <p className="text-warning-400 text-sm mb-4">續約會建立新合約。舊押金留在原合約，請勿重複登錄。</p>}
             <FormGroup title="租金資訊">
               {editingId && <p className="text-xs text-surface-400 mb-3">已生效的合約請從詳情設定調租，年繳請以續約調整下期租金。</p>}
@@ -811,6 +814,7 @@ const ContractManagement: React.FC = () => {
             </div>
 
             <p className="text-sm text-surface-300">已收押金 ${(currentContract.deposit ?? 0).toLocaleString()} · 已退 ${(currentContract.depositReturned ?? 0).toLocaleString()} · 尚持有 ${heldDeposit(currentContract).toLocaleString()}</p>
+            <Attachments items={currentContract.attachments}/>
             <LeaseActions contract={currentContract} duplicate={currentContract.paymentRecords.some(r=>duplicateIds.has(r.id))}
               save={next=>{
                 if (!setContracts(contracts.map(c=>c.id===next.id ? next : c))) return false;
@@ -974,7 +978,12 @@ const ContractManagement: React.FC = () => {
                                 )}
                               </div>
                             </td>
-                            <td className="px-4 py-3 text-sm text-surface-400">{pr.method}</td>
+                            <td className="px-4 py-3 text-sm text-surface-400">{pr.method}
+                              <Attachments items={pr.attachments}/>
+                              {pr.isConfirmed && !pr.depositOffset && !duplicateIds.has(pr.id) && pr.paymentDate<=localDate() &&
+                                <button className="block text-primary-400 py-2 whitespace-nowrap"
+                                  onClick={()=>downloadReceipt(currentContract,pr,getTenantName(currentContract.tenantId),getPropertyAddress(currentContract.propertyId),matchedPeriods.map(p=>p.periodNumber))}>收據 PDF ↓</button>}
+                            </td>
                             <td className="px-4 py-3">
                               <div className="flex flex-col gap-1">
                                 <span className={`badge ${pr.isConfirmed ? 'badge-success' : 'badge-warning'}`}>
@@ -1063,6 +1072,7 @@ const ContractManagement: React.FC = () => {
               ]}
             />
 
+            <Attachments items={currentPaymentRecord.attachments} title="收款憑證" change={attachments=>setCurrentPaymentRecord(r=>({...r,attachments}))}/>
             <label className="flex items-center gap-3 cursor-pointer p-4 rounded-xl bg-surface-800/50 border border-white/5 hover:border-primary-500/30 transition-colors">
               <input
                 type="checkbox"

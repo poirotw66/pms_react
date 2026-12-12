@@ -10,9 +10,17 @@ const optionalDate = z.union([date, z.literal('')]).optional();
 const unique = <T extends z.ZodType<{ id: string }>>(schema: T) =>
   z.array(schema).refine(rows => new Set(rows.map(row => row.id)).size === rows.length);
 
-const evidence = z.union([z.literal(''),z.url({protocol:/^https$/})]).optional();
+// Apps Script V8 does not expose the browser URL constructor.
+const https = text.regex(/^https:\/\/[a-z0-9.-]+(?::[0-9]+)?(?:[/?#][^\s\\]*)?$/i)
+  .refine(value => {
+    if (typeof URL === 'undefined') return true;
+    try { return new URL(value).protocol === 'https:'; } catch { return false; }
+  });
+const evidence = z.union([z.literal(''), typeof URL === 'undefined' ? text.regex(/^https:\/\/[^\s/]+/i) : z.url({protocol:/^https$/})]).optional();
+export const attachmentSchema = z.object({ name: text.trim().min(1).max(100), url: https.max(2048) });
+const attachments = z.array(attachmentSchema).max(12).optional();
 const payment = z.looseObject({
-  id, paymentDate: date, amount: z.number().positive(), method: text,
+  id, attachments, paymentDate: date, amount: z.number().positive(), method: text,
   isConfirmed: z.boolean(), periodNumber: z.int().positive().optional(), depositOffset:z.boolean().optional(),
 });
 const tables = z.object({
@@ -25,7 +33,7 @@ const tables = z.object({
     id, address: id, propertyInternalId: id, sizeInPings: amount, features: text,
     assetInventory: z.union([z.array(text), text.transform(value=>[value])]),
     finance: z.looseObject({
-      purchased:optionalDate, valued:optionalDate, built:optionalDate, price:amount.optional(), value:amount.optional(),
+      houseTaxDue:optionalDate, landTaxDue:optionalDate, purchased:optionalDate, valued:optionalDate, built:optionalDate, price:amount.optional(), value:amount.optional(),
       principal:amount.optional(), rate:amount.optional(), installment:amount.optional(), bank:text.optional(),
       status:text.optional(), layout:text.optional(), floor:text.optional(),
     }).optional(),
@@ -33,12 +41,12 @@ const tables = z.object({
       id, date, category:id, note:text.optional(), amount:z.int().positive(), through:date.optional(),
     }).refine(x=>!x.through || x.through>=x.date)).optional(),
     repairHistory: unique(z.looseObject({
-      id, requestDate: date, itemDescription: id, vendorStaff: text, cost: amount,
+      id, attachments, requestDate: date, itemDescription: id, vendorStaff: text, cost: amount,
       completionDate: z.union([date, z.literal('')]), notes: text.optional(),
     })),
   })),
   contracts: unique(z.looseObject({
-    id, propertyId: id, tenantId: id, contractInternalId: id, startDate: date, endDate: date,
+    id, propertyId: id, tenantId: id, attachments, contractInternalId: id, startDate: date, endDate: date,
     rentAmount: z.number().positive(), paymentCycle: z.enum(PaymentCycle),
     paymentDueDay: z.int().min(1).max(31).optional(), annualDiscount: z.boolean().optional(),
     annualPaymentDates: z.array(z.looseObject({ date, amount: z.number().positive() })).optional(),
@@ -60,7 +68,7 @@ const tables = z.object({
       offsets.reduce((sum,p)=>sum+p.amount,0)===s.rent;
   })),
   repairRequests: unique(z.looseObject({
-    id, assetId: text.optional(), propertyId: id, tenantId: id, requestDate: date, description: id, status: z.enum(RepairRequestStatus),
+    id, attachments, assetId: text.optional(), propertyId: id, tenantId: id, requestDate: date, description: id, status: z.enum(RepairRequestStatus),
     paidDate:optionalDate,
     resolutionDetails: z.looseObject({
       method: text, vendor: text.optional(), cost: amount.optional(), completionDate: optionalDate, notes: text.optional(),

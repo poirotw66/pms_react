@@ -1,3 +1,4 @@
+export interface Attachment { name: string; url: string }
 
 export interface EmergencyContact {
   name: string;
@@ -19,6 +20,7 @@ export interface Tenant {
 }
 
 export interface PropertyRepairRecord {
+  attachments?: Attachment[];
   id: string;
   requestDate: string;
   itemDescription: string;
@@ -39,6 +41,8 @@ export interface Expense {
 
 export interface Property {
   finance?: {
+    houseTaxDue?: string;
+    landTaxDue?: string;
     purchased?: string;
     price?: number;
     value?: number;
@@ -70,6 +74,7 @@ export enum PaymentCycle {
 }
 
 export interface PaymentRecord {
+  attachments?: Attachment[];
   id: string;
   paymentDate: string;
   amount: number;
@@ -95,6 +100,7 @@ export interface Settlement {
 }
 
 export interface Contract {
+  attachments?: Attachment[];
   rates?: { date: string; amount: number }[];
   renewedFrom?: string;
   handover?: string;
@@ -125,6 +131,7 @@ export enum RepairRequestStatus {
 }
 
 export interface TenantRepairRequest {
+  attachments?: Attachment[];
   assetId?: string;
   id: string;
   propertyId: string; // Links to Property.id

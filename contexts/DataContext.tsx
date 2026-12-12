@@ -37,6 +37,9 @@ interface DataContextType extends Workspace {
 
 export interface SharedWorkspace extends Workspace {
   shared: true;
+  remoteUpdate: boolean;
+  history: () => Promise<import('../lib/reconcile.ts').HistoryEvent[]>;
+  restore: (change: import('../lib/reconcile.ts').Change) => void;
   email: string;
 }
 

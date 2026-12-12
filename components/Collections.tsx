@@ -1,3 +1,5 @@
+import { Attachments } from './Attachments.tsx';
+import { downloadReceipt } from '../lib/receipt.ts';
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useData } from '../contexts/DataContext.tsx';
@@ -5,7 +7,7 @@ import { calculateRentPeriods, RentPeriod } from '../lib/rentPeriods.ts';
 import { annualIssue } from '../lib/leases.ts';
 import { localDate } from '../lib/dates.ts';
 import { duplicateReceipts, recordPayment } from '../lib/payments.ts';
-import { Contract } from '../types.ts';
+import { Attachment, Contract } from '../types.ts';
 import { Input, Button, Select } from './common/FormControls.tsx';
 import { Modal } from './common/Modal.tsx';
 
@@ -21,6 +23,7 @@ export default function Collections() {
   const [selected, setSelected] = useState<Row>();
   const [date, setDate] = useState(today);
   const [amount, setAmount] = useState('');
+  const [attachments,setAttachments] = useState<Attachment[]>([]);
   const [method, setMethod] = useState('轉帳');
   const duplicate = duplicateReceipts(data.contracts);
   const rows: Row[] = [];
@@ -84,6 +87,7 @@ export default function Collections() {
       return alert('請核對合約、收款日期與餘額。');
     const next = recordPayment(lease, {
       id: crypto.randomUUID(),
+      attachments: attachments.length ? attachments : undefined,
       method,
       paymentDate: date,
       amount: Number(amount),
@@ -183,10 +187,17 @@ export default function Collections() {
               >
                 {status}
               </span>
+              {c && p && p.allocations.filter(a=>!a.payment.depositOffset && !duplicate.has(a.payment.id)).map(({payment})=>
+                <button key={payment.id} className="text-xs py-2 text-primary-400"
+                  onClick={()=>downloadReceipt(c,payment,tenant,data.properties.find(x=>x.id===c.propertyId)?.address??'',
+                    calculateRentPeriods(c).filter(period=>period.allocations.some(a=>a.payment.id===payment.id)).map(period=>period.periodNumber))}>
+                  {payment.paymentDate} · {money(payment.amount)} 收據 PDF ↓
+                </button>)}
               {p && p.balance > 0 && status !== '待核對' && (
                 <Button
                   size="sm"
                   onClick={() => {
+                    setAttachments([]);
                     setSelected(filtered[i]);
                     setAmount(String(p.balance));
                     setDate(today);
@@ -240,6 +251,7 @@ export default function Collections() {
               options={['轉帳', '現金', '支票', '其他'].map((value) => ({ value, label: value }))}
               onChange={(e) => setMethod(e.target.value)}
             />
+            <Attachments items={attachments} change={setAttachments} title="收款憑證"/>
             <label className="block mb-4">
               <input type="checkbox" required /> 已核對入帳，確認抵扣本期
             </label>

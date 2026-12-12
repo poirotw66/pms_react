@@ -1,3 +1,4 @@
+import { Attachments } from './Attachments.tsx';
 import { localDate } from '../lib/dates.ts';
 import React, { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -22,7 +23,11 @@ const RepairRequestManagement: React.FC = () => {
   const [editingId, setEditingId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (searchParams.get('action') === 'add') {
+    const target = repairRequests.find(item => item.id === searchParams.get('view'));
+    if (target) {
+      openViewModal(target);
+      setSearchParams({}, { replace: true });
+    } else if (searchParams.get('action') === 'add') {
       openModal(); 
       const newSearchParams = new URLSearchParams(searchParams);
       newSearchParams.delete('action');
@@ -286,6 +291,7 @@ const RepairRequestManagement: React.FC = () => {
                 options={assets.filter(a => a.propertyId === currentRequest.propertyId).map(a => ({ value: a.id, label: a.nameBrandModel + (a.serialNumber ? ' · ' + a.serialNumber : '') }))} />
               <Select label="承租人" name="tenantId" value={currentRequest.tenantId} onChange={handleInputChange} options={tenants.map(t => ({ value: t.id, label: t.name }))} required />
               <TextArea label="報修內容" name="description" value={currentRequest.description} onChange={handleInputChange} placeholder="詳細描述損壞情況、地點等" required />
+              <Attachments items={currentRequest.attachments} title="維修照片與收據" change={attachments=>setCurrentRequest(r=>({...r,attachments}))}/>
               <Select label="狀態" name="status" value={currentRequest.status} onChange={handleInputChange} options={statusOptions} required />
             </FormGroup>
 
@@ -347,6 +353,7 @@ const RepairRequestManagement: React.FC = () => {
               </p>
             </div>
             
+            <Attachments items={currentRequest.attachments}/>
             {currentRequest.status === RepairRequestStatus.COMPLETED && currentRequest.resolutionDetails && (
               <div>
                 <h4 className="text-sm font-semibold text-primary-400 mb-3 flex items-center gap-2">

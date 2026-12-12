@@ -13,9 +13,9 @@
 
 1. 建立或選用自己的標準 Google Cloud 專案，啟用 Google Apps Script API 與 Google Sheets API。在 [Apps Script 使用者設定](https://script.google.com/home/usersettings) 確認已允許 Apps Script API 存取。
 2. 在同一個 Cloud 專案設定 OAuth 同意畫面與網頁應用程式用戶端。測試階段只新增自己的 Google 帳號作為測試使用者。授權的 JavaScript 來源請填實際來源，例如本機開發的 `http://localhost:5173`，不含路徑。僅需用戶端 ID，請勿把密鑰放進前端。
-3. 在 Apps Script 建立專案，從「專案設定」把 Google Cloud 專案編號改為上一步的標準專案編號。顯示資訊清單檔，在專案內使用本目錄的 `Code.gs` 和 `appsscript.json`。資訊清單啟用 Sheets v4 進階服務，限定 API 執行檔存取權為 `MYSELF`。
+3. 在 Apps Script 建立專案，從「專案設定」把 Google Cloud 專案編號改為上一步的標準專案編號。顯示資訊清單檔，執行 `npm run build:shared`，在專案內使用產生的 `dist-ssr/owner/Code.gs` 和本目錄的 `appsscript.json`。原始碼 `Code.gs` 需與驗證及操作紀錄模組一併建置。資訊清單啟用 Sheets v4 進階服務，限定 API 執行檔存取權為 `MYSELF`。
 4. 在「專案設定」的指令碼屬性新增 `OWNER_EMAIL` 和 `SPREADSHEET_ID`。前者填擁有者主要 Google 電子郵件地址，後者填試算表網址中 `/d/` 與 `/edit` 之間的 ID。試算表與指令碼專案皆應限制為本人存取。
-5. 對新試算表可在編輯器執行一次 `initializeSheets_` 並完成授權。它只建立缺少的工作表。六張表名稱為 `tenants`、`properties`、`contracts`、`repairRequests`、`individualAssets`、`potentialTenants`。
+5. 對新試算表可在編輯器執行一次 `initializeSheets_` 並完成授權。它會建立缺少的工作表並補上空白的表頭。六張表名稱為 `tenants`、`properties`、`contracts`、`repairRequests`、`individualAssets`、`potentialTenants`。
 6. 在「部署 → 新增部署作業」選「API 執行檔」，確認只有本人可存取。記下該部署 ID。舊版網頁應用程式 ID、指令碼 ID 與試算表 ID 都不能替代它。
 7. 在網站「系統設定」輸入 OAuth 用戶端 ID 和 API 執行檔部署 ID，按「載入 Google 登入服務」和「登入並比對 Google Sheets」。授權範圍包括 Google 試算表讀寫及辨識帳號的電子郵件地址。存取權杖只存在目前頁面的記憶體，重新載入或授權過期後請重新登入。
 
@@ -43,6 +43,6 @@
 1. 執行 `npm run build:reminders`。在獨立的私人 Apps Script 專案使用產生的 `dist-ssr/OwnerReminders.gs`，時區選 Asia/Taipei。這個專案不需要對外部署，也無須在原同步專案加入寄信權限。
 2. 設定指令碼屬性 `SPREADSHEET_ID` 和 `OWNER_EMAIL`，只授權自己的帳號。先使用測試試算表，手動執行 `ownerDigest` 檢查讀取權限。此函式不會寄信。
 3. 決定啟用時，由擁有者設定每日執行 `sendOwnerDigest` 的時間觸發條件，並將 `ENABLE_OWNER_EMAIL` 設成 `true`。只有觸發器執行身分符合擁有者、有待辦且同日未寄出時，才寄給執行帳號本人。刪除該設定或觸發器即可停用。
-4. 租約剩 90、60 或 30 天，保固剩 30 或 7 天，租金 3 天內到期、逾期、押金未退、報修滿 7 天，以及帳務待核對時會彙整提醒。
+4. 租約剩 90、60 或 30 天，保固剩 30 或 7 天，租金 3 天內到期、逾期、押金未退、報修滿 7 天、物件所設稅款 30 天內到期或逾期且當年尚未登錄，以及帳務待核對時會彙整提醒。
 
 參考 [Google 安裝型觸發條件](https://developers.google.com/apps-script/guides/triggers/installable) 和 [MailApp](https://developers.google.com/apps-script/reference/mail/mail-app)。

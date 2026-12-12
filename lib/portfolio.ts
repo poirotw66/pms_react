@@ -31,12 +31,13 @@ export function summarize(data: BackupData, date = new Date(), propertyId?: stri
   const entries = ledger(data, year, propertyId, today);
   const income = entries.reduce((s,r)=>s+r.income,0);
   const received = entries.filter(r=>r.date.startsWith(month)).reduce((s,r)=>s+r.income,0);
+  const offsets = entries.filter(r=>r.date.startsWith(month) && r.category==='押金抵租').reduce((s,r)=>s+r.income,0);
   const purchases = entries.filter(r=>r.category==='購入設備').reduce((s,r)=>s+r.expense,0);
   const repairs = entries.filter(r=>r.category==='自行維修' || r.category==='報修').reduce((s,r)=>s+r.expense,0);
   const costs = entries.reduce((s,r)=>s+r.expense,0);
   const other = costs - purchases - repairs;
   return {
-    leases, vacant, assets, requests, due, received, outstanding, arrears,
+    leases, vacant, assets, requests, due, received, offsets, outstanding, arrears,
     income, repairs, purchases, other, rentable, net: income - costs,
     cost: assets.reduce((sum, asset) => sum + asset.purchasePrice, 0),
     expiring: assets.filter(a => getWarrantyStatus(a, date) === 'expiring'),

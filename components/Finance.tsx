@@ -1,3 +1,4 @@
+import { annualRows, performance } from '../lib/performance.ts';
 import React, { useState } from 'react';
 import { useData } from '../contexts/DataContext.tsx';
 import { csv, ledger, valuation } from '../lib/finance.ts';
@@ -18,6 +19,8 @@ const fields = [
   ['bank', '貸款銀行', 'text'],
   ['rate', '年利率（%）', 'number'],
   ['installment', '每月還款額', 'number'],
+  ['houseTaxDue', '房屋稅繳款日', 'date'],
+  ['landTaxDue', '地價稅繳款日', 'date'],
   ['built', '完工日期', 'date'],
   ['floor', '樓層', 'text'],
   ['layout', '格局', 'text'],
@@ -26,7 +29,7 @@ export function PropertyFields({ property, change }: { property: Property; chang
   const f = property.finance ?? {};
   return (
     <details className="mb-5 rounded-xl p-3 bg-surface-800/60">
-      <summary className="cursor-pointer text-primary-400">房產估值、貸款與格局</summary>
+      <summary className="cursor-pointer text-primary-400">房產估值、貸款、稅務提醒與格局</summary>
       <div className="grid gap-x-3 sm:grid-cols-2 mt-4">
         <Select
           label="用途"
@@ -43,7 +46,7 @@ export function PropertyFields({ property, change }: { property: Property; chang
             type={type}
             min={type === 'number' ? 0 : undefined}
             step={key === 'rate' ? '0.001' : undefined}
-            max={type === 'date' ? localDate() : undefined}
+            max={type === 'date' && !key.endsWith('Due') ? localDate() : undefined}
             value={f[key] ?? ''}
             onChange={(e) =>
               change({
@@ -79,6 +82,8 @@ export default function Finance() {
   const valuationData = valuation(properties);
   const year = period.slice(0, 4);
   const all = ledger(data, year, id);
+  const ranking = React.useMemo(()=>performance(data,year,id,today),[data,year,id,today]);
+  const percent = (v?:number) => v == null ? '—' : (v*100).toFixed(2)+'%';
   const rows = all.filter((r) => annual || r.date.startsWith(period));
   const income = rows.reduce((s, r) => s + r.income, 0);
   const cost = rows.reduce((s, r) => s + r.expense, 0);
@@ -122,9 +127,9 @@ export default function Finance() {
       alert('Excel 匯出失敗，請確認網路或選擇 CSV。');
     }
   }
-  function exportRows() {
+  function exportRows(summary=false) {
     if (!confirm('將下載未加密的 CSV 收支明細，請妥善保存。')) return;
-    const text = csv([
+    const text = csv(summary ? annualRows(all,year) : [
       ['日期', '物件編號', '分類', '收入', '支出', '備註'],
       ...rows.map((r) => [
         r.date,
@@ -138,7 +143,7 @@ export default function Finance() {
     const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'pms-' + (annual ? year : period) + '.csv';
+    link.download = 'pms-' + (summary ? year+'-summary' : annual ? year : period) + '.csv';
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
@@ -192,8 +197,11 @@ export default function Finance() {
         <Button variant="secondary" disabled={!rows.length} onClick={exportWorkbook}>
           匯出 Excel
         </Button>
-        <Button variant="secondary" disabled={!rows.length} onClick={exportRows}>
+        <Button variant="secondary" disabled={!rows.length} onClick={()=>exportRows()}>
           匯出 CSV
+        </Button>
+        <Button variant="secondary" disabled={!all.length} onClick={()=>exportRows(true)}>
+          {year} 年度彙總 CSV
         </Button>
       </div>
       <div className="grid gap-3 sm:grid-cols-3">
@@ -221,21 +229,22 @@ export default function Finance() {
         <p className="text-warning-400">有重複收款待核對，目前統計包含原始紀錄。</p>
       )}
       <section className="glass-card rounded-2xl p-5 space-y-3">
-        <h2 className="font-semibold">{year} 年各物件收益</h2>
-        {properties.map((p) => {
-          const entries = all.filter((r) => r.propertyId === p.id);
-          const rent = entries.reduce((s, r) => s + r.income, 0);
-          const net = entries.reduce((s, r) => s + r.income - r.expense, 0);
+        <h2 className="font-semibold">{year} 年獲利排名 · 按營運淨收益</h2>
+        {ranking.map(({p,rent,net,operating,netYield,cash,repairShare,vacancy,loss,roi},index) => {
           const f = p.finance;
           return (
             <div key={p.id} className="grid sm:grid-cols-2 gap-1 text-sm py-2 border-t border-white/5">
               <p>
-                {p.propertyInternalId} · {p.address}
+                <strong className="text-primary-400">#{index+1} · {p.propertyInternalId}</strong> · {p.address}
               </p>
               <p>
                 租金 {money(rent)} · 差額 {money(net)} · 毛收益率{' '}
                 {f?.price ? ((100 * rent) / f.price).toFixed(2) + '%' : '—'}
               </p>
+              <p>營運淨收益 {money(operating)} · 淨收益率 {percent(netYield)}</p>
+              <p>還貸後現金流 {money(cash)} · 維修占比 {percent(repairShare)}</p>
+              <p>空置率 {percent(vacancy)} · 估計損失 {loss==null?'—':money(loss)}</p>
+              <p>截至今日累積報酬率 {percent(roi)}</p>
               {f && (
                 <p className="text-surface-400 sm:col-span-2">
                   {f.status || '出租用'} · 購入 {f.price != null ? money(f.price) : '—'} · 估值{' '}
@@ -247,7 +256,12 @@ export default function Finance() {
             </div>
           );
         })}
-        <p className="text-xs text-surface-400">毛收益率按該年截至今天的實收租金除以購入價格，未年化。</p>
+        <details className="text-xs text-surface-400 leading-relaxed">
+          <summary className="cursor-pointer">計算方式與缺少資料的影響</summary>
+          <p>毛／淨收益率為當年租金／營運淨收益各自除以購入價，未年化。營運支出不含貸款本息與購入設備。維修占比為維修費除以租金。</p>
+          <p>現金流從收支差額扣除押金抵租，只計已登錄的貸款本息。累積報酬率以購入至今的收支差額加回已還本金與目前增值，再除以購入價，未含買賣費用。</p>
+          <p>出租物件按該年購入後持有日數計算未出租比例。空置損失以最近租約的月租乘 12 再除以 365 估算每日損失。缺資料顯示「—」，未登錄的收支及租期會影響估算。</p>
+        </details>
       </section>
       <section className="glass-card rounded-2xl p-5 space-y-3">
         <h2 className="font-semibold">收支明細 · {rows.length} 筆</h2>

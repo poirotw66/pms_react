@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>私人入口管理</title>
+<style>
+body{max-width:40rem;margin:5vh auto;padding:1rem;font:1rem/1.6 system-ui;color:#d5e2ed;background:#101c29}
+input,select,button{background:#1b3348;color:inherit;display:block;padding:.8rem;margin:.5rem 0 1rem;border:1px solid #668099;border-radius:.5rem;width:100%;box-sizing:border-box}
+button{background:#026953;cursor:pointer}strong{color:#71ecd0}
+</style>
+<h1>私人入口管理</h1>
+<p>請在自己的電腦離線開啟本頁。此工具不會連線到 Google，也不會儲存內容。</p>
+<label>管理入口<select id="slot"><option value="OWNER">私人連結</option><option value="SORA">共用連結</option></select></label>
+<p>停用此入口時，請從 Apps Script 專案設定移除 <strong id="key"></strong> 並儲存。另一個入口不受影響。</p>
+<label>重新產生時填入部署網址，結尾為 /exec，不含井字號<input id="base" type="url" autocomplete="off"></label>
+<button id="issue">產生新連結與摘要</button>
+<section hidden id="result">
+<label>先將新連結保存到密碼管理員<input id="link" readonly type="password"></label>
+<button id="copy">複製私人連結</button>
+<label>將下列摘要貼到上方指定的指令碼屬性，儲存後舊連結失效<input id="digest" readonly></label>
+</section>
+<script>
+const get = id => document.getElementById(id);
+const encode = bytes => btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');
+function clearResult() {
+  get('key').textContent = 'LINK_' + get('slot').value + '_SHA256';
+  get('result').hidden = true;
+  get('link').value = get('digest').value = '';
+  get('copy').textContent = '複製私人連結';
+}
+get('slot').onchange = get('base').oninput = clearResult;
+clearResult();
+get('issue').onclick = async () => {
+  clearResult();
+  const base = get('base').value.trim();
+  if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(base)) return alert('請確認部署網址。');
+  const token = encode(crypto.getRandomValues(new Uint8Array(32)));
+  const hash = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token));
+  get('digest').value = encode(new Uint8Array(hash));
+  get('link').value = base + '#' + token;
+  get('result').hidden = false;
+};
+get('copy').onclick = async () => {
+  try { await navigator.clipboard.writeText(get('link').value); get('copy').textContent = '已複製'; }
+  catch { get('link').type='text'; get('link').select(); alert('請手動複製選取的連結。'); }
+};
+</script>
+</html>

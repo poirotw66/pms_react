@@ -1,3 +1,5 @@
+import { Search } from './components/Search.tsx';
+import { SharedActivity } from './components/SharedActivity.tsx';
 import { lockPage } from './components/VaultGate.tsx';
 import { unlocked } from './services/vault.ts';
 import React, { useState } from 'react';
@@ -102,7 +104,7 @@ const App: React.FC = () => {
         shadow-2xl shadow-black/50
         transform transition-transform duration-300 ease-out
         md:translate-x-0
-        ${isMobileMenuOpen ? 'translate-x-0' : '-translate-x-full'}
+        ${isMobileMenuOpen ? 'translate-x-0' : '-translate-x-full invisible md:visible'}
       `}>
         {/* Logo area */}
         <div className="relative px-6 py-8 border-b border-white/5">
@@ -120,6 +122,7 @@ const App: React.FC = () => {
 
           {/* Mobile close button */}
           <button
+            aria-label="關閉選單"
             className="absolute top-6 right-4 p-2 text-surface-400 hover:text-white md:hidden"
             onClick={() => setIsMobileMenuOpen(false)}
           >
@@ -191,10 +194,11 @@ const App: React.FC = () => {
       <div className="flex-1 min-w-0 flex flex-col md:ml-72 relative z-10">
         {/* Top header */}
         <header className="sticky top-0 z-30 glass-card border-b border-white/5">
-          <div className="flex items-center justify-between px-6 py-4">
+          <div className="flex items-center justify-between px-3 sm:px-6 py-2 sm:py-4">
             {/* Mobile menu button */}
             <button
               className="p-2 -ml-2 text-surface-400 hover:text-white md:hidden"
+              aria-label="開啟選單"
               onClick={() => setIsMobileMenuOpen(true)}
             >
               <MenuIcon className="w-6 h-6" />
@@ -208,13 +212,13 @@ const App: React.FC = () => {
                 </div>
               )}
               <div>
-                <h1 className="text-xl font-semibold text-white">{currentPageMeta.label}</h1>
+                <h1 className="text-sm sm:text-xl font-semibold text-white">{currentPageMeta.label}</h1>
                 <p className="text-xs text-surface-500 hidden sm:block">管理您的物業資料</p>
               </div>
             </div>
 
             {/* Header actions */}
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-0 sm:gap-3">
               {/* Loading indicator */}
               {isLoading && (
                 <div className="flex items-center gap-2 text-xs text-surface-400">
@@ -227,6 +231,7 @@ const App: React.FC = () => {
               )}
 
               {unlocked() && <button className="text-primary-400 text-sm" onClick={lockPage}>鎖定</button>}
+              <Search />
             {/* Refresh button */}
               <button
                 onClick={handleRefresh}
@@ -248,12 +253,12 @@ const App: React.FC = () => {
             </div>
           </div>
 
-          {shared && <div className="flex items-center justify-between gap-3 px-6 py-2 border-t border-white/10 text-sm">
+          {shared && <div role="status" className="flex items-center justify-between gap-3 px-6 py-2 border-t border-white/10 text-sm">
             {pendingSyncKeys.length ? <>
-              <span className="text-warning-400">修改尚未儲存，請勿關閉分頁。</span>
+              <span className="text-warning-400">{error ? '尚未同步，請勿關閉分頁。' : '自動儲存中…'}</span>
               <button className="shrink-0 rounded-lg bg-primary-600 px-3 py-2 text-white" disabled={isLoading}
-                onClick={workspace.retrySync}>{isLoading ? '儲存中…' : '儲存到共用試算表'}</button>
-            </> : <span className="text-primary-400">共用模式 · {error ? '請確認連線' : isLoading ? '讀取中…' : '已同步'} · 可編輯全部物業</span>}
+                onClick={workspace.retrySync}>{isLoading ? '儲存中…' : error ? '重試同步' : '立即儲存'}</button>
+            </> : workspace.shared && workspace.remoteUpdate ? <button className="text-warning-400" onClick={handleRefresh}>雲端有更新 · 儲存手邊的表單後按此重新載入</button> : <span className="text-primary-400">共用模式 · {error ? '請確認連線' : isLoading ? '讀取中…' : '已同步'} · 可編輯全部物業</span>}
           </div>}
           {!shared && (pendingSyncKeys.length > 0 || preview) && <button onClick={() => setIsSettingsOpen(true)}
             className="px-6 py-2 text-sm text-warning-400 text-left">
@@ -288,6 +293,10 @@ const App: React.FC = () => {
           <Outlet />
         </main>
 
+        <nav aria-label="手機快捷導覽" className="mobile-tabs md:hidden">
+          {Object.entries({'/':'首頁','/collections':'收租','/contracts':'合約','/finance':'收支'}).map(([path,label])=>
+            <Link key={path} to={path} aria-current={location.pathname===path?'page':undefined}>{label}</Link>)}
+        </nav>
         {/* Footer */}
         <footer className="border-t border-white/5 px-6 py-4">
           <div className="flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-surface-500">
@@ -301,9 +310,8 @@ const App: React.FC = () => {
       </div>
 
       {/* Settings Modal */}
-      {workspace.shared ? <Modal isOpen={isSettingsOpen} onClose={() => setIsSettingsOpen(false)} title="共用物業系統" size="sm">
-        <p className="break-all text-primary-400">{workspace.email}</p>
-        <p className="my-4 text-sm text-surface-300">您可查看及編輯全部物業。每次修改後請按上方「儲存到共用試算表」，確認已同步後再關閉分頁。共用資料不會存入本機資料庫。</p>
+      {workspace.shared ? <Modal isOpen={isSettingsOpen} onClose={() => setIsSettingsOpen(false)} title="共用物業系統" size="lg">
+        <SharedActivity workspace={workspace} />
       </Modal> : <SettingsModal isOpen={isSettingsOpen} onClose={() => setIsSettingsOpen(false)} />}
     </div>
   );

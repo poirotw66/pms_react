@@ -44,7 +44,16 @@ const { executionApi, ...manifest } = JSON.parse(await source('appsscript.json')
 manifest.webapp = links
   ? { access: 'ANYONE_ANONYMOUS', executeAs: 'USER_DEPLOYING' }
   : { access: 'ANYONE', executeAs: 'USER_ACCESSING' };
-let core = await source('Code.gs');
+const server = await build({
+  configFile: false, logLevel: 'error',
+  build: {
+    target: 'es2020', write: false,
+    lib: { entry: 'google-apps-script/shared/server.ts', name: 'PmsServer', formats: ['iife'] },
+  },
+});
+let core = server[0].output[0].code + '\n' + await source('Code.gs') + '\n' + await source('shared/History.gs');
+await mkdir('dist-ssr/owner', { recursive: true });
+await writeFile('dist-ssr/owner/Code.gs', core);
 if (links) {
   manifest.oauthScopes = ['https://www.googleapis.com/auth/spreadsheets'];
   core = core.replace('function runPms(', 'function runPms_(');

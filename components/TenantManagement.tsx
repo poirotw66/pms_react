@@ -21,7 +21,11 @@ const TenantManagement: React.FC = () => {
   const [searchTerm, setSearchTerm] = useState('');
 
   useEffect(() => {
-    if (searchParams.get('action') === 'add') {
+    const target = tenants.find(item => item.id === searchParams.get('view'));
+    if (target) {
+      openViewModal(target);
+      setSearchParams({}, { replace: true });
+    } else if (searchParams.get('action') === 'add') {
       openModal();
       const newSearchParams = new URLSearchParams(searchParams);
       newSearchParams.delete('action');
