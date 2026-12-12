@@ -1,3 +1,4 @@
+import { VaultGate } from './components/VaultGate.tsx';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
@@ -20,9 +21,9 @@ root.render(
   <React.StrictMode>
     <ErrorBoundary>
       <BrowserRouter basename={basename}>
-        <DataProvider>
+        <VaultGate><DataProvider>
           <App />
-        </DataProvider>
+        </DataProvider></VaultGate>
       </BrowserRouter>
     </ErrorBoundary>
   </React.StrictMode>

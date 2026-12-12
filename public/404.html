@@ -23,7 +23,7 @@
       // For example: https://poirotw66.github.io/pms_react/tenants becomes
       // https://poirotw66.github.io/pms_react/?/tenants
       // Otherwise, leave pathSegmentsToKeep as 0.
-      var pathSegmentsToKeep = 1;
+      var pathSegmentsToKeep = window.location.pathname.startsWith('/pms_react/') ? 1 : 0;
 
       var l = window.location;
       l.replace(

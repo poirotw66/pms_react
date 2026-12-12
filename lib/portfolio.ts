@@ -1,4 +1,5 @@
-import { RepairRequestStatus } from '../types.ts';
+import { ledger } from './finance.ts';
+import { heldDeposit } from './leases.ts';
 import type { BackupData } from '../services/backup.ts';
 import { localDate } from './dates.ts';
 import { calculateRentPeriods, isContractActive } from './rentPeriods.ts';
@@ -13,8 +14,9 @@ export function summarize(data: BackupData, date = new Date(), propertyId?: stri
   const contracts = data.contracts.filter(matches);
   const leases = contracts.filter(c => isContractActive(c, date));
   const occupied = new Set(leases.map(c => c.propertyId));
-  const vacant = properties.filter(p => !occupied.has(p.id)).length;
-  const assets = data.individualAssets.filter(matches);
+  const rentable = properties.filter(p=>!p.finance?.status || p.finance.status === '出租用' || occupied.has(p.id)).length;
+  const vacant = properties.filter(p => !occupied.has(p.id) && (!p.finance?.status || p.finance.status==='出租用')).length;
+  const assets = data.individualAssets.filter(a=>matches(a) && (!a.retired || a.retired > today));
   const requests = data.repairRequests.filter(matches);
   const periods = contracts.flatMap(c => calculateRentPeriods(c, date));
   let due = 0, outstanding = 0, arrears = 0;
@@ -26,21 +28,18 @@ export function summarize(data: BackupData, date = new Date(), propertyId?: stri
     }
     if (deadline <= today && localDate(p.startDate) <= today) arrears += p.balance;
   }
-  const receipts = contracts.flatMap(c => c.paymentRecords || [])
-    .filter(p => p.isConfirmed && p.paymentDate <= today && p.paymentDate.startsWith(year));
-  const income = receipts.reduce((sum, r) => sum + r.amount, 0);
-  const received = receipts.filter(p => p.paymentDate.startsWith(month)).reduce((sum, r) => sum + r.amount, 0);
-  const inYear = (value?: string) => value && value.startsWith(year) && value <= today;
-  const purchases = assets.filter(a => inYear(a.purchaseDate)).reduce((sum, a) => sum + a.purchasePrice, 0);
-  const repairs = properties.flatMap(p => p.repairHistory || []).filter(r => inYear(r.completionDate))
-    .reduce((sum, r) => sum + r.cost, 0) + requests
-    .filter(r => r.status === RepairRequestStatus.COMPLETED && inYear(r.resolutionDetails?.completionDate))
-    .reduce((sum, r) => sum + (r.resolutionDetails?.cost ?? 0), 0);
+  const entries = ledger(data, year, propertyId, today);
+  const income = entries.reduce((s,r)=>s+r.income,0);
+  const received = entries.filter(r=>r.date.startsWith(month)).reduce((s,r)=>s+r.income,0);
+  const purchases = entries.filter(r=>r.category==='購入設備').reduce((s,r)=>s+r.expense,0);
+  const repairs = entries.filter(r=>r.category==='自行維修' || r.category==='報修').reduce((s,r)=>s+r.expense,0);
+  const costs = entries.reduce((s,r)=>s+r.expense,0);
+  const other = costs - purchases - repairs;
   return {
     leases, vacant, assets, requests, due, received, outstanding, arrears,
-    income, repairs, purchases, net: income - repairs - purchases,
+    income, repairs, purchases, other, rentable, net: income - costs,
     cost: assets.reduce((sum, asset) => sum + asset.purchasePrice, 0),
     expiring: assets.filter(a => getWarrantyStatus(a, date) === 'expiring'),
-    held: contracts.reduce((sum, c) => sum + (c.deposit || 0) - (c.depositReturned || 0), 0),
+    held: contracts.reduce((sum, c) => sum + heldDeposit(c), 0),
   };
 }

@@ -1,8 +1,8 @@
 import React, { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
 import { Tenant, Property, Contract, TenantRepairRequest, IndividualAsset, PotentialTenant } from '../types.ts';
-import { BackupData, DataKey, DATA_KEYS, STORAGE_KEYS, countRecords, downloadBackup, readAllFromLocalStorage } from '../services/backup.ts';
+import { BackupData, DataKey, DATA_KEYS, countRecords, downloadBackup } from '../services/backup.ts';
 import { authorize, LoginExpired, Snapshot } from '../services/googleSheets.ts';
-import { LEGACY_URL, pendingKeys, recoverLocal, replaceLocal, setPending } from '../services/storage.ts';
+import { LEGACY_URL, pendingKeys, recoverLocal, replaceLocal, saveTable, setPending } from '../services/storage.ts';
 import { validateData } from '../services/validate.ts';
 import { convertAssetInventory } from '../constants.tsx';
 
@@ -67,7 +67,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   }
 
   function checkCurrent() {
-    if (JSON.stringify(normalize(readAllFromLocalStorage())) !== JSON.stringify(current.current)) {
+    if (JSON.stringify(normalize(recoverLocal())) !== JSON.stringify(current.current)) {
       throw new Error(conflict);
     }
   }
@@ -86,7 +86,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         const addPending = previous && !previous.includes(key);
         if (addPending) mark([...previous, key]);
         try {
-          localStorage.setItem(STORAGE_KEYS[key], JSON.stringify(value));
+          saveTable(key, value);
         } catch (error) {
           if (addPending) mark(previous);
           throw error;

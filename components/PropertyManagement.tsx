@@ -1,3 +1,5 @@
+import { PropertyFields } from './Finance.tsx';
+import { localDate } from '../lib/dates.ts';
 import { PropertySummary } from './PropertySummary.tsx';
 import React, { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -141,6 +143,7 @@ const PropertyManagement: React.FC = () => {
     if (properties.some(p => p.id !== editingId && p.propertyInternalId.trim() === currentProperty.propertyInternalId.trim())) {
       return alert('物件編號已使用。');
     }
+    if (currentProperty.finance?.status && currentProperty.finance.status !== '出租用' && contracts.some(c=>c.propertyId===editingId && c.endDate>=localDate())) return alert('請先核對尚未結束的合約。');
     const propertyToSave: Property = {
       ...currentProperty,
       repairHistory: currentProperty.repairHistory || [] 
@@ -161,6 +164,7 @@ const PropertyManagement: React.FC = () => {
     const message = buildDeleteConfirmMessage('物件', label, references);
 
     if (references.length) return alert(message);
+    if (property?.expenses?.length || property?.finance || individualAssets.some(a=>a.transfers?.some(t=>t.from===id || t.to===id))) return alert('此物件有財務或設備移轉紀錄，請保留物件。');
     if (property?.repairHistory?.length) return alert('此物件有維修履歷，請保留物件紀錄。');
     if (window.confirm(message)) {
       setProperties(properties.filter(p => p.id !== id));
@@ -238,7 +242,7 @@ const PropertyManagement: React.FC = () => {
                     <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor">
                       <path strokeLinecap="round" strokeLinejoin="round" d="M20.25 7.5l-.625 10.632a2.25 2.25 0 0 1-2.247 2.118H6.622a2.25 2.25 0 0 1-2.247-2.118L3.75 7.5M10.5 11.25h3M12 15V7.5" />
                     </svg>
-                    {individualAssets.filter(a => a.propertyId === prop.id).length} 項資產
+                    {individualAssets.filter(a => a.propertyId === prop.id && (!a.retired || a.retired > localDate())).length} 項資產
                   </span>
                   <span className="flex items-center gap-1">
                     <WrenchScrewdriverIcon className="w-4 h-4" />
@@ -330,6 +334,7 @@ const PropertyManagement: React.FC = () => {
                 </div>
               </div>
               
+              <PropertyFields property={currentProperty} change={setCurrentProperty}/>
               <TextArea label="物件特色" name="features" value={currentProperty.features} onChange={handleInputChange} placeholder="例如：有陽台、近捷運站、可養寵物..." />
             </FormGroup>
 

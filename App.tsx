@@ -1,16 +1,20 @@
-
+import { lockPage } from './components/VaultGate.tsx';
+import { unlocked } from './services/vault.ts';
 import React, { useState } from 'react';
 import { Routes, Route, Link, useLocation, Outlet } from 'react-router-dom';
 import { Page, NAV_ITEMS } from './constants.tsx';
 import { useData } from './contexts/DataContext.tsx';
 import HomePage from './components/HomePage.tsx';
-import TenantManagement from './components/TenantManagement.tsx';
-import PropertyManagement from './components/PropertyManagement.tsx';
-import ContractManagement from './components/ContractManagement.tsx';
-import RepairRequestManagement from './components/RepairRequestManagement.tsx';
-import PropertyAssetManagement from './components/PropertyAssetManagement.tsx';
-import PotentialTenantManagement from './components/PotentialTenantManagement.tsx';
 import SettingsModal from './components/SettingsModal.tsx';
+
+const Collections = React.lazy(() => import('./components/Collections.tsx'));
+const Finance = React.lazy(() => import('./components/Finance.tsx'));
+const TenantManagement = React.lazy(() => import('./components/TenantManagement.tsx'));
+const PropertyManagement = React.lazy(() => import('./components/PropertyManagement.tsx'));
+const ContractManagement = React.lazy(() => import('./components/ContractManagement.tsx'));
+const RepairRequestManagement = React.lazy(() => import('./components/RepairRequestManagement.tsx'));
+const PropertyAssetManagement = React.lazy(() => import('./components/PropertyAssetManagement.tsx'));
+const PotentialTenantManagement = React.lazy(() => import('./components/PotentialTenantManagement.tsx'));
 
 // Menu icon component
 const MenuIcon: React.FC<React.SVGProps<SVGSVGElement>> = (props) => (
@@ -90,7 +94,7 @@ const App: React.FC = () => {
 
       {/* Sidebar */}
       <aside className={`
-        fixed h-full z-50 w-72 
+        fixed h-full z-50 w-72 flex flex-col
         bg-gradient-to-b from-surface-900/95 to-surface-950/98
         backdrop-blur-xl border-r border-white/5
         shadow-2xl shadow-black/50
@@ -122,7 +126,7 @@ const App: React.FC = () => {
         </div>
 
         {/* Navigation */}
-        <nav className="flex-grow px-4 py-6 overflow-y-auto">
+        <nav className="flex-1 min-h-0 px-4 py-4 overflow-y-auto">
           <p className="px-3 mb-3 text-xs font-medium text-surface-500 uppercase tracking-wider">導航選單</p>
           <ul className="space-y-1">
             {NAV_ITEMS.map((item, index) => {
@@ -220,7 +224,8 @@ const App: React.FC = () => {
                 </div>
               )}
 
-              {/* Refresh button */}
+              {unlocked() && <button className="text-primary-400 text-sm" onClick={lockPage}>鎖定</button>}
+            {/* Refresh button */}
               <button
                 onClick={handleRefresh}
                 className="icon-btn icon-btn-primary"
@@ -257,9 +262,12 @@ const App: React.FC = () => {
 
         {/* Main content */}
         <main className="flex-grow animate-fade-in">
+          <React.Suspense fallback={<p className="p-6 text-surface-400">載入中…</p>}>
           <Routes>
             <Route path="/" element={<HomePage />} />
-            <Route path="/tenants" element={<TenantManagement />} />
+            <Route path="/collections" element={<Collections />} />
+            <Route path="/finance" element={<Finance />} />
+            <Route path="/tenants"  element={<TenantManagement />} />
             <Route path="/properties" element={<PropertyManagement />} />
             <Route path="/contracts" element={<ContractManagement />} />
             <Route path="/repair-requests" element={<RepairRequestManagement />} />
@@ -267,6 +275,7 @@ const App: React.FC = () => {
             <Route path="/potential-tenants" element={<PotentialTenantManagement />} />
             <Route path="*" element={<HomePage />} />
           </Routes>
+          </React.Suspense>
           <Outlet />
         </main>
 

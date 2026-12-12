@@ -1,3 +1,4 @@
+import { decodeFile, protectExport } from './vault.ts';
 import { validateData } from './validate.ts';
 /**
  * 資料備份 / 還原
@@ -119,7 +120,9 @@ function timestampForFilename(): string {
  * 觸發瀏覽器下載備份檔
  */
 export function downloadBackup(data: BackupData, filenamePrefix: string = 'pms-backup'): void {
-  downloadJson(createBackupFile(data), filenamePrefix);
+  const file = createBackupFile(data);
+  const output = protectExport(file);
+  downloadJson(output, output === file ? filenamePrefix : filenamePrefix + '-encrypted');
 }
 
 export function downloadRawRecovery() {
@@ -128,7 +131,7 @@ export function downloadRawRecovery() {
   downloadJson({ format: 'pms-raw-recovery', raw }, 'pms-raw-recovery');
 }
 
-function downloadJson(value: unknown, filenamePrefix: string) {
+export function downloadJson(value: unknown, filenamePrefix: string) {
   const content = JSON.stringify(value, null, 2);
   const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
   const url = URL.createObjectURL(blob);
@@ -164,12 +167,12 @@ export function parseBackup(text: string): BackupData {
 /**
  * 讀取使用者選擇的備份檔
  */
-export function readBackupFile(file: File): Promise<BackupData> {
+export function readBackupFile(file: File, password = ''): Promise<BackupData> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => {
+    reader.onload = async () => {
       try {
-        resolve(parseBackup(String(reader.result ?? '')));
+        resolve(parseBackup(await decodeFile(String(reader.result ?? ''), password)));
       } catch (err: any) {
         reject(err);
       }

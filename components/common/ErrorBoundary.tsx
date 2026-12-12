@@ -1,3 +1,5 @@
+import { protectedStorage, VAULT } from '../../services/vault.ts';
+import { downloadJson } from '../../services/backup.ts';
 import React from 'react';
 import { downloadRawRecovery, downloadBackup, readAllFromLocalStorage, countRecords } from '../../services/backup.ts';
 
@@ -28,7 +30,8 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
 
   private handleDownloadBackup = () => {
     try {
-      if (this.canReadTables()) downloadBackup(readAllFromLocalStorage(), 'pms-rescue');
+      if (protectedStorage()) downloadJson(JSON.parse(localStorage.getItem(VAULT)!), 'pms-vault-recovery');
+      else if (this.canReadTables()) downloadBackup(readAllFromLocalStorage(), 'pms-rescue');
       else downloadRawRecovery();
     } catch (err: any) {
       window.alert(`備份下載失敗：${err?.message || '未知錯誤'}`);
@@ -41,7 +44,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
 
   private canReadTables() {
     try {
-      if (localStorage.getItem('pms.restore.inProgress')) return false;
+      if (protectedStorage() || localStorage.getItem('pms.restore.inProgress')) return false;
       readAllFromLocalStorage();
       return true;
     } catch {

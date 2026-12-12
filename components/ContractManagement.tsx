@@ -1,3 +1,6 @@
+import { LeaseActions } from './LeaseActions.tsx';
+import { annualIssue, annualTotal, editIssue, heldDeposit, removeReceipt, updateAnnualDefault } from '../lib/leases.ts';
+import { rateAt } from '../lib/rentPeriods.ts';
 import React, { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Contract, PaymentCycle, PaymentRecord } from '../types.ts';
@@ -36,7 +39,11 @@ const ContractManagement: React.FC = () => {
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
 
   useEffect(() => {
-    if (searchParams.get('action') === 'add') {
+    const target = contracts.find(c => c.id === searchParams.get('view'));
+    if (target) {
+      openViewModal(target);
+      setSearchParams({}, {replace:true});
+    } else if (searchParams.get('action') === 'add') {
       openModal();
       const newSearchParams = new URLSearchParams(searchParams);
       newSearchParams.delete('action');
@@ -51,7 +58,7 @@ const ContractManagement: React.FC = () => {
 
   // Format rent display based on payment cycle
   const formatRentDisplay = (contract: Contract): React.ReactNode => {
-    const monthlyRent = contract.rentAmount;
+    const monthlyRent = rateAt(contract, localDate() < contract.endDate ? localDate() : contract.endDate);
     const cycle = contract.paymentCycle;
 
     switch (cycle) {
@@ -94,7 +101,7 @@ const ContractManagement: React.FC = () => {
         );
       case PaymentCycle.ANNUALLY:
         const hasDiscount = contract.annualDiscount || false;
-        const annualAmount = hasDiscount ? monthlyRent * 11.5 : monthlyRent * 12;
+        const annualAmount = annualTotal(contract);
         return (
           <div className="space-y-2.5">
             <div className="flex items-baseline gap-2 flex-wrap">
@@ -124,6 +131,7 @@ const ContractManagement: React.FC = () => {
   };
 
   const openModal = (contract?: Contract) => {
+    if (contract?.settlement) return alert('已完成押金結算，請從詳情續約。');
     if (contract) {
       setCurrentContract(contract);
       setEditingId(contract.id);
@@ -175,7 +183,7 @@ const ContractManagement: React.FC = () => {
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
     const { name, value, type } = e.target;
     if (['rentAmount', 'deposit', 'depositReturned'].includes(name)) {
-      setCurrentContract(prev => ({ ...prev, [name]: parseFloat(value) || 0 }));
+      setCurrentContract(prev => updateAnnualDefault(prev, { ...prev, [name]: parseFloat(value) || 0 }));
     } else if (name === 'paymentDueDay') {
       const day = parseInt(value) || 1;
       setCurrentContract(prev => ({
@@ -184,7 +192,7 @@ const ContractManagement: React.FC = () => {
       }));
     } else if (type === 'checkbox') {
       const checked = (e.target as HTMLInputElement).checked;
-      setCurrentContract(prev => ({ ...prev, [name]: checked }));
+      setCurrentContract(prev => updateAnnualDefault(prev, { ...prev, [name]: checked }));
     } else if (name === 'paymentCycle') {
       // When payment cycle changes, reset payment due config
       setCurrentContract(prev => ({
@@ -201,9 +209,7 @@ const ContractManagement: React.FC = () => {
   // Handle annual payment dates
   const handleAddAnnualPaymentDate = () => {
     setCurrentContract(prev => {
-      const monthlyRent = prev.rentAmount || 0;
-      const hasDiscount = prev.annualDiscount || false;
-      const totalAnnualAmount = hasDiscount ? monthlyRent * 11.5 : monthlyRent * 12;
+      const totalAnnualAmount = annualTotal(prev);
       const existingDates = prev.annualPaymentDates || [];
       const defaultAmount = existingDates.length === 0 ? totalAnnualAmount : Math.max(0, totalAnnualAmount - existingDates.reduce((sum, item) => sum + (item.amount || 0), 0));
 
@@ -258,6 +264,10 @@ const ContractManagement: React.FC = () => {
     } catch (error) {
       return alert((error as Error).message);
     }
+    if (currentContract.settlement && (editingPaymentRecordId || !isConfirmed || amount > outstanding || paymentDate < currentContract.settlement.date)) {
+      return alert('已結算合約僅可在結算日後補收剩餘欠款，請勾選已確認。');
+    }
+    if (currentContract.settlement && calculateRentPeriods(updatedContract).reduce((sum,p)=>sum+p.balance,0) !== outstanding - amount) return alert('請指定仍有欠款的期別。');
     if (!setContracts(prev => prev.map(c => c.id === updatedContract.id ? updatedContract : c))) return;
     setIsPaymentModalOpen(false);
     setCurrentPaymentRecord({});
@@ -269,9 +279,7 @@ const ContractManagement: React.FC = () => {
     const contractToUpdate = contracts.find(c => c.id === contractId);
     if (!contractToUpdate || !window.confirm('確定要移除此筆收款並重新計算待收金額嗎？')) return;
 
-    const updatedPaymentRecords = contractToUpdate.paymentRecords.filter(pr => pr.id !== paymentRecordId);
-    const updatedContract = { ...contractToUpdate, paymentRecords: updatedPaymentRecords };
-
+    const updatedContract = removeReceipt(contractToUpdate, paymentRecordId, '手動作廢');
     if (!setContracts(contracts.map(c => c.id === contractId ? updatedContract : c))) return;
     if (isViewModalOpen) setCurrentContract(updatedContract);
   };
@@ -290,11 +298,17 @@ const ContractManagement: React.FC = () => {
     if (contracts.some(c => c.id !== editingId && c.contractInternalId.trim() === currentContract.contractInternalId.trim())) {
       return alert('合約編號已使用。');
     }
+    const property = properties.find(p=>p.id===currentContract.propertyId);
+    if (property?.finance?.status && property.finance.status !== '出租用' && endDate>=localDate()) return alert('請先將物件用途改為出租用。');
     const original = contracts.find(c => c.id === editingId);
-    if (original?.paymentRecords?.some(r => r.periodNumber) &&
-        (original.startDate !== startDate || original.paymentCycle !== currentContract.paymentCycle ||
-         JSON.stringify(original.annualPaymentDates) !== JSON.stringify(annualPaymentDates)) &&
-        !confirm('這份合約有指定抵扣期別的收款。修改後期別可能改變，確定要繼續並重新核對嗎？')) return;
+    if (currentContract.renewedFrom && contracts.some(c => c.id !== editingId && c.renewedFrom === currentContract.renewedFrom)) {
+      return alert('這份原始合約已有續約紀錄，請核對新約。');
+    }
+    const issue = editIssue(original, currentContract);
+    if (issue) return alert(issue);
+    if (original && original.paymentCycle === PaymentCycle.ANNUALLY && original.startDate <= localDate() &&
+        !!original.annualDiscount !== !!currentContract.annualDiscount &&
+        !confirm(`確定修正年繳優惠？每完整年度租金將改為 $${annualTotal(currentContract).toLocaleString()}。`)) return;
     const overlap = contracts.some(c => c.id !== editingId && c.propertyId === currentContract.propertyId &&
       c.startDate <= endDate && c.endDate >= startDate);
     if (overlap && !window.confirm('此物件已有租期重疊的合約。確認為合租或其他例外情形嗎？')) return;
@@ -312,7 +326,7 @@ const ContractManagement: React.FC = () => {
 
   const handleDelete = (id: string) => {
     const contract = contracts.find(c => c.id === id);
-    if (contract?.paymentRecords?.length || contract?.deposit) return alert('請保留有收款或押金紀錄的合約，退租時可調整結束日期。');
+    if (contract?.paymentRecords?.length || contract?.deposit || contract?.removedPayments?.length || contract?.settlement || contracts.some(c => c.renewedFrom === id)) return alert('請保留有收款或押金紀錄的合約，退租時可調整結束日期。');
     if (window.confirm('確定要刪除此合約嗎？')) {
       setContracts(contracts.filter(c => c.id !== id));
     }
@@ -385,6 +399,24 @@ const ContractManagement: React.FC = () => {
           有 {duplicateIds.size} 筆收款出現在多份合約，請在合約詳情核對標示的款項。原紀錄與金額仍保留。
         </p>
       )}
+      {[...duplicateIds].map(id => {
+        const owners = contracts.filter(c => c.paymentRecords.some(p=>p.id===id));
+        return <section key={id} className="glass-card p-4 mb-4 rounded-xl space-y-2 text-sm">
+          <p>請依收據選擇要保留的合約，其他副本會移入作廢紀錄。</p>
+          {owners.map(c => {
+            const r = c.paymentRecords.find(p=>p.id===id)!;
+            return <div className="flex flex-wrap gap-2 items-center justify-between" key={c.id}>
+              {c.contractInternalId} · {getTenantName(c.tenantId)} · {r.paymentDate} · ${r.amount.toLocaleString()}
+              <Button size="sm" variant="outline" onClick={()=>{
+                if (!confirm(`僅保留合約 ${c.contractInternalId} 的這筆款項，作廢另外 ${owners.length-1} 筆？`)) return;
+                try {
+                  setContracts(contracts.map(x=>owners.includes(x) && x!==c ? removeReceipt(x,id,'重複收款，保留於 '+c.contractInternalId) : x));
+                } catch (err) { alert((err as Error).message); }
+              }}>保留此筆</Button>
+            </div>;
+          })}
+        </section>;
+      })}
       {/* Header Actions */}
       <div className="flex flex-col sm:flex-row gap-4 justify-between items-start sm:items-center mb-6">
         <div className="flex flex-col sm:flex-row gap-4 w-full sm:w-auto">
@@ -497,7 +529,7 @@ const ContractManagement: React.FC = () => {
                           </div>
                           <div>
                             <p className="text-sm font-medium text-white">{contract.contractInternalId}</p>
-                            <p className="text-xs text-surface-500">${contract.rentAmount.toLocaleString()}/月</p>
+                            <p className="text-xs text-surface-500">${rateAt(contract, localDate()).toLocaleString()}/月</p>
                           </div>
                         </div>
                       </td>
@@ -515,6 +547,8 @@ const ContractManagement: React.FC = () => {
                       </td>
                       <td className="px-6 py-4">
                         <span className={`badge ${status.badge}`}>{status.label}</span>
+                        {annualIssue(contract) && <span className="badge badge-warning">排程待核對</span>}
+                        {contract.settlement && <span className="badge badge-info">押金已結算</span>}
                         {contract.paymentRecords?.some(r => duplicateIds.has(r.id)) && <span className="badge badge-danger">跨合約重複</span>}
                       </td>
                       <td className="px-6 py-4">
@@ -611,7 +645,11 @@ const ContractManagement: React.FC = () => {
               </div>
             </FormGroup>
 
+            <Input name="handover" label="入住點交紀錄" value={currentContract.handover ?? ''} onChange={handleInputChange}/>
+            <Input name="evidence" type="url" pattern="https://.+" label="合約或照片連結（限私人分享）" value={currentContract.evidence ?? ''} onChange={handleInputChange}/>
+            {currentContract.renewedFrom && <p className="text-warning-400 text-sm mb-4">續約會建立新合約。舊押金留在原合約，請勿重複登錄。</p>}
             <FormGroup title="租金資訊">
+              {editingId && <p className="text-xs text-surface-400 mb-3">已生效的合約請從詳情設定調租，年繳請以續約調整下期租金。</p>}
               <Input
                 label="每月租金 (NT$)" min="1"
                 name="rentAmount"
@@ -712,6 +750,7 @@ const ContractManagement: React.FC = () => {
                       </Button>
                     </div>
                     <p className="text-xs text-surface-500 mt-2">
+                      {annualIssue(currentContract) && <strong className="block text-warning-400">{annualIssue(currentContract)}</strong>}
                       年繳可設定多筆預期收款日期，每筆包含日期和金額，例如：1月15日 $60,000、7月15日 $60,000
                     </p>
                   </div>
@@ -771,7 +810,14 @@ const ContractManagement: React.FC = () => {
               </div>
             </div>
 
-            <p className="text-sm text-surface-300">已收押金 ${(currentContract.deposit ?? 0).toLocaleString()} · 已退 ${(currentContract.depositReturned ?? 0).toLocaleString()} · 尚持有 ${((currentContract.deposit ?? 0) - (currentContract.depositReturned ?? 0)).toLocaleString()}</p>
+            <p className="text-sm text-surface-300">已收押金 ${(currentContract.deposit ?? 0).toLocaleString()} · 已退 ${(currentContract.depositReturned ?? 0).toLocaleString()} · 尚持有 ${heldDeposit(currentContract).toLocaleString()}</p>
+            <LeaseActions contract={currentContract} duplicate={currentContract.paymentRecords.some(r=>duplicateIds.has(r.id))}
+              save={next=>{
+                if (!setContracts(contracts.map(c=>c.id===next.id ? next : c))) return false;
+                setCurrentContract(next);
+                return true;
+              }}
+              startRenewal={next=>{ closeModal(); openModal(next); setEditingId(null); }}/>
             {/* Status Alerts */}
             {isContractExpiringSoon(currentContract.endDate) && (
               <div className="alert-warning p-4 rounded-xl flex items-center gap-3">
@@ -941,14 +987,14 @@ const ContractManagement: React.FC = () => {
                             <td className="px-4 py-3">
                               <div className="flex items-center justify-end gap-1">
                                 <button
-                                  onClick={() => openPaymentModal(currentContract, pr)}
+                                  disabled={!!currentContract.settlement || pr.depositOffset} onClick={() => openPaymentModal(currentContract, pr)}
                                   className="icon-btn icon-btn-primary !w-8 !h-8"
                                   title="編輯"
                                 >
                                   <EditIcon className="w-3.5 h-3.5 text-surface-400" />
                                 </button>
                                 <button
-                                  onClick={() => removePaymentRecord(currentContract.id, pr.id)}
+                                  disabled={!!currentContract.settlement || pr.depositOffset} onClick={() => removePaymentRecord(currentContract.id, pr.id)}
                                   className="icon-btn icon-btn-danger !w-8 !h-8"
                                   title="刪除"
                                 >

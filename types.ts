@@ -28,7 +28,31 @@ export interface PropertyRepairRecord {
   notes?: string;
 }
 
+export interface Expense {
+  id: string;
+  category: string;
+  date: string;
+  amount: number;
+  through?: string;
+  note?: string;
+}
+
 export interface Property {
+  finance?: {
+    purchased?: string;
+    price?: number;
+    value?: number;
+    valued?: string;
+    principal?: number;
+    bank?: string;
+    rate?: number;
+    installment?: number;
+    status?: string;
+    layout?: string;
+    floor?: string;
+    built?: string;
+  };
+  expenses?: Expense[];
   id: string;
   propertyInternalId: string; // 2-1 物件編號
   address: string;
@@ -52,6 +76,7 @@ export interface PaymentRecord {
   method: string; // e.g., 現金, 轉帳
   isConfirmed: boolean;
   periodNumber?: number;
+  depositOffset?: boolean;
 }
 
 export interface AnnualPaymentSchedule {
@@ -59,7 +84,23 @@ export interface AnnualPaymentSchedule {
   amount: number; // Payment amount for this date
 }
 
+export interface Settlement {
+  date: string;
+  rent: number;
+  utilities: number;
+  damage: number;
+  refund: number;
+  notes: string;
+  evidence?: string;
+}
+
 export interface Contract {
+  rates?: { date: string; amount: number }[];
+  renewedFrom?: string;
+  handover?: string;
+  evidence?: string;
+  settlement?: Settlement;
+  removedPayments?: { record: PaymentRecord; date: string; reason: string }[];
   id: string;
   contractInternalId: string; // 3-1 合約編號
   propertyId: string; // Links to Property.id
@@ -91,6 +132,7 @@ export interface TenantRepairRequest {
   requestDate: string; // 4-1 報修日期
   description: string; // 4-2 報修內容
   status: RepairRequestStatus;
+  paidDate?: string;
   resolutionDetails?: { // 4-3 結案方式
     method: string; // 修繕方式
     vendor?: string; // 修繕廠商/人員
@@ -102,6 +144,10 @@ export interface TenantRepairRequest {
 
 export interface IndividualAsset {
   serialNumber?: string;
+  retired?: string;
+  retirementNote?: string;
+  evidence?: string;
+  transfers?: { date: string; from: string; to: string }[];
   id: string;
   propertyId: string; // Links to Property.id, for association
   purchaseDate: string; // 5-1 資產購買日期
@@ -129,6 +175,8 @@ export type ManagedDataType = Tenant | Property | Contract | TenantRepairRequest
 // However, to make `Page` available as a type for props in other files if defined in `types.ts`:
 export enum Page {
   HOME = '首頁',
+  COLLECTIONS = '每月收租',
+  FINANCE = '資產與收支',
   TENANTS = '承租人管理',
   PROPERTIES = '物件管理',
   CONTRACTS = '合約管理',

@@ -1,3 +1,6 @@
+import { Evidence } from './LeaseActions.tsx';
+import { localDate } from '../lib/dates.ts';
+import { repairDate } from '../lib/finance.ts';
 import { getWarrantyStatus, warrantyEnd } from '../lib/warranty.ts';
 import React, { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -77,11 +80,14 @@ const PropertyAssetManagement: React.FC = () => {
       alert("請選擇關聯物件並填寫資產名稱。");
       return;
     }
+    if (currentAsset.retired && currentAsset.retired < currentAsset.purchaseDate) return alert('報廢日期不得早於購入日期。');
+    const source = assets.find(a=>a.id===editingId);
+    const saved = source && source.propertyId !== currentAsset.propertyId ? {...currentAsset, transfers:[...(source.transfers ?? []), {date:localDate(),from:source.propertyId,to:currentAsset.propertyId}]} : currentAsset;
     if (editingId && requests.some(r => r.assetId === editingId && r.propertyId !== currentAsset.propertyId)) {
       return alert('此設備已有報修紀錄，無法直接更換物件。');
     }
     if (editingId) {
-      if (!setAssets(assets.map(a => a.id === editingId ? { ...currentAsset, id: editingId } : a))) return;
+      if (!setAssets(assets.map(a => a.id === editingId ? { ...saved, id: editingId } : a))) return;
     } else {
       if (!setAssets([...assets, { ...currentAsset, id: crypto.randomUUID() }])) return;
     }
@@ -89,6 +95,7 @@ const PropertyAssetManagement: React.FC = () => {
   };
 
   const handleDelete = (id: string) => {
+    if (assets.find(a=>a.id===id)?.transfers?.length) return alert('請保留設備移轉紀錄，改用報廢日期。');
     if (requests.some(r => r.assetId === id)) return alert('此設備仍有報修紀錄，請保留設備資料。');
     if (window.confirm('確定要刪除此資產記錄嗎？')) {
       setAssets(assets.filter(a => a.id !== id));
@@ -168,7 +175,7 @@ const PropertyAssetManagement: React.FC = () => {
                 </tr>
               ) : (
                 filteredAssets.map((asset, index) => {
-                  const warrantyStatus = getWarrantyStatus(asset);
+                  const warrantyStatus = asset.retired ? 'none' : getWarrantyStatus(asset);
                   return (
                     <tr 
                       key={asset.id} 
@@ -181,7 +188,7 @@ const PropertyAssetManagement: React.FC = () => {
                             <ArchiveBoxIcon className="w-5 h-5 text-white" />
                           </div>
                           <div>
-                            <p className="text-sm font-medium text-white">{asset.nameBrandModel}</p>
+                            <p className="text-sm font-medium text-white">{asset.nameBrandModel}{asset.retired && ' · 已報廢'}</p>
                             <p className="text-xs text-surface-500">${asset.purchasePrice.toLocaleString()}</p>
                           </div>
                         </div>
@@ -229,7 +236,7 @@ const PropertyAssetManagement: React.FC = () => {
               共 <span className="text-white font-medium">{filteredAssets.length}</span> 筆資料
             </p>
             <p className="text-sm text-surface-500">
-              總價值：<span className="text-accent-400 font-medium">${filteredAssets.reduce((sum, a) => sum + a.purchasePrice, 0).toLocaleString()}</span>
+              歷史購入合計：<span className="text-accent-400 font-medium">${filteredAssets.reduce((sum, a) => sum + a.purchasePrice, 0).toLocaleString()}</span>
             </p>
           </div>
         )}
@@ -288,6 +295,9 @@ const PropertyAssetManagement: React.FC = () => {
             </FormGroup>
 
             <Input label="設備序號（選填）" name="serialNumber" value={currentAsset.serialNumber ?? ''} onChange={handleInputChange} />
+            <Input label="照片、發票及保固書連結（私人資料夾）" name="evidence" type="url" pattern="https://.+" value={currentAsset.evidence ?? ''} onChange={handleInputChange}/>
+            <Input label="報廢日（在用請留空）" name="retired" type="date" min={currentAsset.purchaseDate} max={localDate()} value={currentAsset.retired ?? ''} onChange={handleInputChange}/>
+            <Input label="報廢原因及替代設備" name="retirementNote" value={currentAsset.retirementNote ?? ''} onChange={handleInputChange}/>
             <FormGroup title="保固資訊">
               <Input 
                 label="保固期間" 
@@ -348,6 +358,10 @@ const PropertyAssetManagement: React.FC = () => {
             
             <div className="space-y-2 text-sm text-surface-300">
               <p>設備序號 · {currentAsset.serialNumber || '未登錄'}</p>
+              {currentAsset.evidence && <Evidence url={currentAsset.evidence}/>}
+              {currentAsset.retired && <p>{currentAsset.retired} 已報廢 · {currentAsset.retirementNote}</p>}
+              {currentAsset.transfers?.map((t,i)=><p key={i}>{t.date} · {properties.find(p=>p.id===t.from)?.address} → {properties.find(p=>p.id===t.to)?.address}</p>)}
+              <p>購入與已付維修合計 ${(currentAsset.purchasePrice + requests.filter(r=>r.assetId===currentAsset.id && repairDate(r) && repairDate(r)!<=localDate()).reduce((s,r)=>s+(r.resolutionDetails?.cost ?? 0),0)).toLocaleString()}</p>
               <h4 className="text-primary-400">設備報修履歷</h4>
               {!requests.some(r => r.assetId === currentAsset.id) && <p>尚無報修紀錄</p>}
               {requests.filter(r => r.assetId === currentAsset.id).map(r =>

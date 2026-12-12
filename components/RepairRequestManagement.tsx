@@ -40,7 +40,7 @@ const RepairRequestManagement: React.FC = () => {
       setCurrentRequest(request);
       setEditingId(request.id);
     } else {
-      setCurrentRequest({...DEFAULT_REPAIR_REQUEST, requestDate: localDate()});
+      setCurrentRequest({...DEFAULT_REPAIR_REQUEST, requestDate: localDate(), paidDate: ''});
       setEditingId(null);
     }
     setIsModalOpen(true);
@@ -107,9 +107,11 @@ const RepairRequestManagement: React.FC = () => {
       }
     }
 
+    if (currentRequest.paidDate && !finalResolutionDetails?.cost) return alert('已付款請填寫費用。');
     const requestToSave: TenantRepairRequest = {
       ...currentRequest,
       resolutionDetails: finalResolutionDetails,
+      paidDate: currentRequest.paidDate ?? repairRequests.find(r => r.id === editingId)?.resolutionDetails?.completionDate ?? '',
     };
 
     if (editingId) {
@@ -121,6 +123,7 @@ const RepairRequestManagement: React.FC = () => {
   };
 
   const handleDelete = (id: string) => {
+    if (repairRequests.find(r=>r.id===id)?.resolutionDetails?.cost) return alert('有費用紀錄的報修請保留。');
     if (window.confirm('確定要刪除此報修請求嗎？')) {
       setRepairRequests(repairRequests.filter(r => r.id !== id));
     }
@@ -286,6 +289,9 @@ const RepairRequestManagement: React.FC = () => {
               <Select label="狀態" name="status" value={currentRequest.status} onChange={handleInputChange} options={statusOptions} required />
             </FormGroup>
 
+            {(currentRequest.resolutionDetails || currentRequest.status === RepairRequestStatus.COMPLETED) &&
+              <Input label="實際付款日（未付款留空）" name="paidDate" type="date" max={localDate()}
+                value={currentRequest.paidDate ?? currentRequest.resolutionDetails?.completionDate ?? ''} onChange={handleInputChange} hint="費用依付款日入帳，重開報修仍保留。"/>}
             {currentRequest.status !== RepairRequestStatus.COMPLETED && currentRequest.resolutionDetails &&
               <p className="text-sm text-warning-400">已保留先前的結案資料，重新結案時可繼續編輯。</p>}
             {currentRequest.status === RepairRequestStatus.COMPLETED && (

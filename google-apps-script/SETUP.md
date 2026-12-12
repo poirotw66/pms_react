@@ -35,3 +35,14 @@
 4. 模擬離線編輯後重新整理，確認本機變更及待同步提示仍在。
 
 參考 [Google API 執行檔設定](https://developers.google.com/apps-script/api/how-tos/execute)、[執行端點與部署 ID](https://developers.google.com/apps-script/api/reference/rest/v1/scripts/run) 及 [Sheets 批次更新](https://developers.google.com/workspace/sheets/api/reference/rest/v4/spreadsheets/batchUpdate)。
+
+## 擁有者電子郵件提醒
+
+此功能預設關閉，僅適用於已同步至 Google Sheets 的資料。通知只列筆數，無姓名、地址及金額。本機備份時間不會傳到雲端。試算表同步中斷時提醒可能過時。
+
+1. 執行 `npm run build:reminders`。在獨立的私人 Apps Script 專案使用產生的 `dist-ssr/OwnerReminders.gs`，時區選 Asia/Taipei。這個專案不需要對外部署，也無須在原同步專案加入寄信權限。
+2. 設定指令碼屬性 `SPREADSHEET_ID` 和 `OWNER_EMAIL`，只授權自己的帳號。先使用測試試算表，手動執行 `ownerDigest` 檢查讀取權限。此函式不會寄信。
+3. 決定啟用時，由擁有者設定每日執行 `sendOwnerDigest` 的時間觸發條件，並將 `ENABLE_OWNER_EMAIL` 設成 `true`。只有觸發器執行身分符合擁有者、有待辦且同日未寄出時，才寄給執行帳號本人。刪除該設定或觸發器即可停用。
+4. 租約剩 90、60 或 30 天，保固剩 30 或 7 天，租金 3 天內到期、逾期、押金未退、報修滿 7 天，以及帳務待核對時會彙整提醒。
+
+參考 [Google 安裝型觸發條件](https://developers.google.com/apps-script/guides/triggers/installable) 和 [MailApp](https://developers.google.com/apps-script/reference/mail/mail-app)。

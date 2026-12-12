@@ -1,3 +1,4 @@
+import { readVault, writeVault } from './vault.ts';
 import { BackupData, DATA_KEYS, readAllFromLocalStorage, STORAGE_KEYS } from './backup.ts';
 
 const PENDING = 'pms.pending';
@@ -19,6 +20,8 @@ function writeTables(data: BackupData) {
 }
 
 export function recoverLocal() {
+  const state = readVault();
+  if (state) return state.data;
   const journal = localStorage.getItem(JOURNAL);
   if (journal) {
     const snapshot = previousSnapshot();
@@ -34,11 +37,15 @@ export function recoverLocal() {
 }
 
 export function previousSnapshot(): BackupData | null {
+  const state = readVault();
+  if (state) return state.previous;
   const raw = localStorage.getItem(SNAPSHOT);
   return raw ? JSON.parse(raw) : null;
 }
 
 export function replaceLocal(next: BackupData) {
+  const state = readVault();
+  if (state) return writeVault(next, state.data);
   const current = recoverLocal();
   const serialized = JSON.stringify(current);
   localStorage.setItem(SNAPSHOT, serialized);
@@ -50,4 +57,10 @@ export function replaceLocal(next: BackupData) {
     recoverLocal();
     throw error;
   }
+}
+
+export function saveTable<K extends keyof BackupData>(key: K, value: BackupData[K]) {
+  const state = readVault();
+  if (state) writeVault({...state.data, [key]: value}, state.previous);
+  else localStorage.setItem(STORAGE_KEYS[key], JSON.stringify(value));
 }

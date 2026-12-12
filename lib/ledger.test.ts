@@ -74,6 +74,8 @@ describe('ledger integrity', () => {
       status: RepairRequestStatus.COMPLETED, resolutionDetails: { method: 'fix', cost: 600, completionDate: '2026-01-03' } }];
     expect(summarize(data, april, 'p')).toMatchObject({ held: 19000, received: 23000, due: 10000, outstanding: 0, arrears: 17000, net: 22400 });
     data.repairRequests[0].status = RepairRequestStatus.IN_PROGRESS;
+    expect(summarize(data, april, 'p').repairs).toBe(600);
+    data.repairRequests[0].paidDate = '';
     expect(summarize(data, april, 'p').repairs).toBe(0);
   });
 });

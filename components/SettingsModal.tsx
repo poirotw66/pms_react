@@ -1,3 +1,8 @@
+import { localDate } from '../lib/dates.ts';
+import { enableVault, unlocked } from '../services/vault.ts';
+import { STORAGE_KEYS } from '../services/backup.ts';
+import { recoverLocal } from '../services/storage.ts';
+import { lockPage } from './VaultGate.tsx';
 import React, { useRef, useState } from 'react';
 import { Modal } from './common/Modal.tsx';
 import { Input, Button, FormGroup } from './common/FormControls.tsx';
@@ -23,6 +28,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose }) => {
   const [backupMessage, setBackupMessage] = useState<string | null>(null);
   const [backupError, setBackupError] = useState<string | null>(null);
   const [isRestoring, setIsRestoring] = useState(false);
+  const importPassword = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const prepareLogin = async () => {
@@ -47,6 +53,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose }) => {
     setBackupMessage(null);
     try {
       exportBackup();
+      localStorage.setItem('pms.lastExport',localDate());
       setBackupMessage(`已匯出備份檔，共 ${countRecords(data)} 筆資料`);
     } catch (err: any) {
       setBackupError(`匯出失敗：${err?.message || '未知錯誤'}`);
@@ -64,7 +71,8 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose }) => {
 
     let backup;
     try {
-      backup = await readBackupFile(file);
+      backup = await readBackupFile(file, importPassword.current?.value);
+      if (importPassword.current) importPassword.current.value = '';
     } catch (err: any) {
       setBackupError(`備份檔讀取失敗：${err?.message || '未知錯誤'}`);
       return;
@@ -77,6 +85,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose }) => {
     const confirmed = window.confirm(
       `即將還原以下資料：\n${summary}\n\n` +
       '將覆蓋本機六張表並保留上一份快照。雲端需重新登入核對。\n' +
+      (unlocked() ? '' : '目前未啟用本機加密，還原後的資料會以明文儲存在瀏覽器。\n') +
       '建議先匯出目前資料作為備份。確定要繼續嗎？'
     );
     if (!confirmed) return;
@@ -132,6 +141,29 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose }) => {
           </div>
         )}
 
+        <FormGroup title="本機密碼與加密">
+          {unlocked() ? <p className="text-primary-400 text-sm">本機資料、快照及新匯出的備份均已加密。閒置 15 分鐘會自動鎖定，未儲存的輸入將遺失。</p> :
+          <details className="text-sm text-surface-300">
+            <summary className="cursor-pointer text-warning-400">目前未加密 · 設定密碼</summary>
+            <form className="pt-4" onSubmit={async e=>{
+              e.preventDefault();
+              const values = new FormData(e.currentTarget);
+              const password = String(values.get('password'));
+              if (password !== values.get('repeat')) return alert('兩次密碼不一致。');
+              if (!confirm('請先備份並關閉其他分頁。加密後將移除本機明文副本並重新載入，遺失密碼無法復原。確定繼續？')) return;
+              try {
+                await enableVault(password, ()=>({data:recoverLocal(), previous:previousSnapshot()}),
+                  [...Object.values(STORAGE_KEYS),'pms.restore.previous','pms.restore.inProgress',LEGACY_URL]);
+                lockPage();
+              } catch (err) { alert((err as Error).message); }
+            }}>
+              <p className="mb-3">密碼至少 12 個字元。啟用後每次開啟須解鎖，閒置 15 分鐘自動鎖定。既有下載檔和雲端試算表不會加密。請先備份並妥善保存密碼。</p>
+              <Input name="password" label="新密碼" type="password" minLength={12} autoComplete="new-password" required/>
+              <Input name="repeat" label="確認新密碼" type="password" autoComplete="new-password" required/>
+              <Button type="submit" disabled={isLoading || isRestoring}>啟用加密並鎖定</Button>
+            </form>
+          </details>}
+        </FormGroup>
         {/* Google Sheets 設定 */}
         <FormGroup title="Google Sheets 連線設定">
           {(localError || error) && <p role="alert" className="text-sm text-danger-400">{localError || error}</p>}
@@ -182,6 +214,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose }) => {
             </p>
           </div>
 
+          <input type="password" className="w-full bg-surface-800 p-3 rounded-xl text-sm" aria-label="備份解密密碼" ref={importPassword} autoComplete="off" placeholder="匯入加密檔時填入原密碼，同一把金鑰可留空"/>
           {backupError && (
             <div className="p-3 rounded-lg bg-danger-500/10 border border-danger-500/20 text-sm text-danger-400">
               {backupError}
@@ -216,7 +249,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose }) => {
             />
           </div>
           <p className="text-xs text-surface-500">
-            JSON 備份含未加密的個資，請妥善保存。僅接受完整六張表，還原前的本機快照僅保留最近一份。
+            {unlocked() ? '備份以本機密碼加密。' : 'JSON 備份含未加密的個資，請妥善保存。'}僅接受完整六張表，還原前的本機快照僅保留最近一份。
           </p>
         </FormGroup>
 

@@ -5,15 +5,8 @@ import { Tenant, Property, Contract, TenantRepairRequest, IndividualAsset, Poten
 export { PaymentCycle, RepairRequestStatus };
 
 
-export enum Page {
-  HOME = '首頁', // Added Home page
-  TENANTS = '承租人管理',
-  PROPERTIES = '物件管理',
-  CONTRACTS = '合約管理',
-  REPAIR_REQUESTS = '承租人報修管理',
-  PROPERTY_ASSETS = '物件資產管理',
-  POTENTIAL_TENANTS = '潛在客戶管理',
-}
+import { Page } from './types.ts';
+export { Page };
 
 // SVG Icons - Ensure all icons are functional React components
 export const HomeIcon: React.FC<React.SVGProps<SVGSVGElement>> = (props) => (
@@ -122,6 +115,8 @@ export const ExclamationTriangleIcon: React.FC<React.SVGProps<SVGSVGElement>> = 
 
 export const NAV_ITEMS = [
   { id: Page.HOME, label: '首頁', icon: HomeIcon, path: '/' },
+  { id: Page.COLLECTIONS, label: '每月收租', icon: MoneyIcon, path: '/collections' },
+  { id: Page.FINANCE, label: '資產與收支', icon: CalendarDaysIcon, path: '/finance' },
   { id: Page.TENANTS, label: '承租人管理', icon: UsersIcon, path: '/tenants' },
   { id: Page.PROPERTIES, label: '物件管理', icon: BuildingOfficeIcon, path: '/properties' },
   { id: Page.CONTRACTS, label: '合約管理', icon: DocumentTextIcon, path: '/contracts' },

@@ -11,7 +11,7 @@
           var decoded = l.search.slice(1).split('&').map(function(s) {
             return s.replace(/~and~/g, '&')
           }).join('?');
-          var basePath = l.pathname.split('/').slice(0, 2).join('/');
+          var basePath = l.pathname === '/' ? '' : l.pathname.split('/').slice(0, 2).join('/');
           window.history.replaceState(null, null,
               basePath + decoded + l.hash
           );

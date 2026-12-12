@@ -1,3 +1,4 @@
+import { annualIssue, heldDeposit } from '../lib/leases.ts';
 import { summarize } from '../lib/portfolio.ts';
 import { duplicateReceipts } from '../lib/payments.ts';
 import { localDate, startOfDay, daysBetween } from '../lib/dates.ts';
@@ -7,7 +8,7 @@ import { useNavigate } from 'react-router-dom';
 import { useData, useTenants, useProperties, useContracts, useRepairRequests } from '../contexts/DataContext.tsx';
 import { RepairRequestStatus, Page } from '../types.ts';
 import { NAV_ITEMS, CalendarDaysIcon, BuildingOfficeIcon, UsersIcon, WrenchScrewdriverIcon, DocumentTextIcon, PlusIcon, ExclamationTriangleIcon } from '../constants.tsx';
-import { getOverduePeriods, hasMissingAnnualSchedule } from '../lib/rentPeriods.ts';
+import { getOverduePeriods, calculateRentPeriods } from '../lib/rentPeriods.ts';
 
 // Chevron Right Icon
 const ChevronRightIcon: React.FC<React.SVGProps<SVGSVGElement>> = (props) => (
@@ -27,7 +28,7 @@ const HomePage: React.FC = () => {
   const getTenantName = (tenantId: string) => tenants.find(t => t.id === tenantId)?.name || 'N/A';
   const getPropertyAddress = (propertyId: string) => properties.find(p => p.id === propertyId)?.address || 'N/A';
 
-  const EXPIRY_THRESHOLD_DAYS = 60;
+  const EXPIRY_THRESHOLD_DAYS = 90;
 
   const [day, setDay] = React.useState(() => localDate());
   React.useEffect(() => {
@@ -42,7 +43,7 @@ const HomePage: React.FC = () => {
   const expiringContracts = useMemo(() => {
     return contracts
       .filter(contract => {
-        if (!contract.endDate) return false;
+        if (!contract.endDate || contracts.some(next=>next.renewedFrom===contract.id)) return false;
         const endDate = startOfDay(contract.endDate);
         endDate.setHours(0, 0, 0, 0);
         const diffDays = daysBetween(today, endDate);
@@ -73,9 +74,13 @@ const HomePage: React.FC = () => {
       });
   }, [contracts, tenants, today]);
 
+  const upcoming = contracts.flatMap(c=>calculateRentPeriods(c,today).filter(p=>p.balance>0 && daysBetween(today,p.dueDate)>=0 && daysBetween(today,p.dueDate)<=3));
+  const deposits = contracts.filter(c=>c.endDate < day && heldDeposit(c)>0);
+  const stale = repairRequests.filter(r=>r.status!==RepairRequestStatus.COMPLETED && daysBetween(startOfDay(r.requestDate),today)>=7);
+  const lastExport = localStorage.getItem('pms.lastExport');
   const activeContractsCount = totals.leases.length;
   const futureLeases = contracts.filter(c => c.startDate > day).length;
-  const missingSchedules = contracts.filter(hasMissingAnnualSchedule).length;
+  const missingSchedules = contracts.filter(annualIssue).length;
   const pendingRepairRequestsCount = repairRequests.filter(
     req => req.status === RepairRequestStatus.PENDING || req.status === RepairRequestStatus.IN_PROGRESS
   ).length;
@@ -178,8 +183,14 @@ const HomePage: React.FC = () => {
         {duplicates.size} 筆跨合約重複收款，以下統計包含原始紀錄。前往合約核對 →
       </button>}
       {missingSchedules > 0 && <button className="text-left text-warning-400 bg-warning-500/10 p-4 rounded-xl mb-4 w-full" onClick={() => navigate('/contracts')}>
-        {missingSchedules} 份年繳合約缺少收款排程，應收及欠款統計尚未包含這些合約。前往合約補登 →
+        {missingSchedules} 份年繳合約排程待核對，應收及欠款可能不完整。前往合約檢查 →
       </button>}
+      <div className="flex gap-3 flex-wrap mb-5 text-sm">
+        <button className="rounded-xl px-4 py-3 bg-primary-500/15 text-primary-400" onClick={()=>navigate('/collections')}>每月收租 · 3 天內到期 {upcoming.length} 期 →</button>
+        {deposits.map(c=><button key={c.id} className="text-warning-400" onClick={()=>navigate('/contracts?view='+encodeURIComponent(c.id))}>{c.contractInternalId} 退租押金待處理 ${heldDeposit(c).toLocaleString()} →</button>)}
+        {!!stale.length && <button className="text-warning-400" onClick={()=>navigate('/repair-requests')}>{stale.length} 筆報修超過 7 天 →</button>}
+        {(!lastExport || daysBetween(startOfDay(lastExport),today)>=30) && <p className="text-surface-400 my-auto">近 30 天未記錄匯出，請至系統設定備份。</p>}
+      </div>
       {/* Stats Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 lg:gap-6 mb-8">
         <StatCard 
@@ -223,7 +234,7 @@ const HomePage: React.FC = () => {
       <section className="glass-card p-5 rounded-2xl mb-6">
         <div className="flex flex-wrap gap-2 justify-between mb-4">
           <h3 className="text-white font-semibold">{today.getMonth() + 1} 月租金</h3>
-          <span className="text-sm text-surface-300">待入住 {futureLeases} 份合約 · 目前空置 {totals.vacant} 間 · 出租率 {properties.length ? Math.round(100 * (1 - totals.vacant / properties.length)) + '%' : '—'}</span>
+          <span className="text-sm text-surface-300">待入住 {futureLeases} 份合約 · 目前空置 {totals.vacant} 間 · 出租率 {totals.rentable ? Math.round(100 * (1 - totals.vacant / totals.rentable)) + '%' : '—'}</span>
         </div>
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           {Object.entries({'本月應收': totals.due, '本月入帳': totals.received, '本月各期餘額': totals.outstanding, '累計到期未收': totals.arrears}).map(([label, value]) =>
@@ -398,9 +409,9 @@ const HomePage: React.FC = () => {
 
         <section className="glass-card rounded-2xl p-6 space-y-4">
           <h3 className="text-lg font-semibold text-white">{today.getFullYear()} 年收支</h3>
-          {Object.entries({'租金入帳': totals.income, '已結案維修': totals.repairs, '購入設備': totals.purchases, '收支差額': totals.net}).map(([label, value]) =>
+          {Object.entries({'租金入帳': totals.income, '維修支出': totals.repairs, '其他支出': totals.other, '購入設備': totals.purchases, '收支差額': totals.net}).map(([label, value]) =>
             <div key={label} className="flex justify-between gap-2 text-sm text-surface-300"><span>{label}</span><strong>${value.toLocaleString()}</strong></div>)}
-          <p className="text-xs text-surface-400">統計至今天。維修依完成日計入，未含押金、稅費或貸款。</p>
+          <p className="text-xs text-surface-400">統計至今天，含押金抵租及已登錄支出。維修以付款日為準，舊紀錄沿用完成日。</p>
           <h4 className="text-primary-400 font-medium border-t border-white/10 pt-4">30 天內保固到期 · {totals.expiring.length} 件</h4>
           {totals.expiring.map(asset => <button className="block text-sm text-left" key={asset.id}
             onClick={() => navigate('/property-assets?property=' + encodeURIComponent(asset.propertyId))}>

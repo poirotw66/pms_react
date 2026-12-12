@@ -1,5 +1,5 @@
 import { Contract, PaymentCycle, PaymentRecord } from '../types.ts';
-import { addMonths, daysBetween, isDate, startOfDay } from './dates.ts';
+import { addMonths, daysBetween, isDate, localDate, startOfDay } from './dates.ts';
 
 export interface RentPeriod {
   periodNumber: number;
@@ -30,6 +30,11 @@ export function hasMissingAnnualSchedule(contract: Contract) {
     !contract.annualPaymentDates?.some(item => isDate(item.date) && item.amount > 0);
 }
 
+export function rateAt(contract: Contract, date: string) {
+  return (contract.rates ?? []).reduce((amount, change) =>
+    change.date <= date ? change.amount : amount, contract.rentAmount);
+}
+
 function schedule(contract: Contract): RentPeriod[] {
   const { startDate, endDate, rentAmount, paymentCycle } = contract;
   if (!isDate(startDate) || !isDate(endDate) || endDate < startDate || !(rentAmount > 0)) return [];
@@ -56,14 +61,14 @@ function schedule(contract: Contract): RentPeriod[] {
     const next = addMonths(start, offset + step);
     const last = new Date(Math.min(end.getTime(), new Date(next.getFullYear(), next.getMonth(), next.getDate() - 1).getTime()));
     const due = addMonths(first, 0, contract.paymentDueDay || 1);
-    let months = 0;
+    let amount = 0;
     for (let i = offset; i < offset + step; i++) {
       const from = addMonths(start, i);
       if (from > last) break;
       const until = addMonths(start, i + 1);
-      months += Math.min(1, (daysBetween(from, last) + 1) / daysBetween(from, until));
+      amount += rateAt(contract, localDate(from)) * Math.min(1, (daysBetween(from, last) + 1) / daysBetween(from, until));
     }
-    append(first, last, due < first ? first : due > last ? last : due, Math.round(months * rentAmount));
+    append(first, last, due < first ? first : due > last ? last : due, Math.round(amount));
   }
   return periods;
 }
@@ -74,7 +79,7 @@ export function calculateRentPeriods(contract: Contract, referenceDate = new Dat
   const annual = contract.paymentCycle === PaymentCycle.ANNUALLY;
   const payments = (contract.paymentRecords || [])
     .filter(p => p.isConfirmed && Number.isFinite(p.amount) && p.amount > 0 && isDate(p.paymentDate) && startOfDay(p.paymentDate) <= today)
-    .sort((a, b) => Number(!!b.periodNumber) - Number(!!a.periodNumber) || a.paymentDate.localeCompare(b.paymentDate));
+    .sort((a, b) => Number(!!a.depositOffset) - Number(!!b.depositOffset) || Number(!!b.periodNumber) - Number(!!a.periodNumber) || a.paymentDate.localeCompare(b.paymentDate));
   const used = new Set<string>();
   for (const payment of payments) {
     if (used.has(payment.id)) continue;
