@@ -14,24 +14,33 @@ interface Connection {
   deploymentId: string;
 }
 
-interface DataContextType extends Setters {
+interface Workspace extends Setters {
   data: BackupData;
   isLoading: boolean;
   error: string | null;
   storageMode: 'localStorage' | 'googleSheets';
   pendingSyncKeys: DataKey[];
-  config: Connection | null;
   preview: Snapshot | null;
+  refreshData: () => Promise<void>;
+  retrySync: () => Promise<void>;
+}
+
+interface DataContextType extends Workspace {
+  shared?: false;
+  config: Connection | null;
   connect: (config: Connection) => Promise<void>;
   resolve: (direction: 'upload' | 'download') => Promise<void>;
   disconnectGoogleSheets: () => void;
-  refreshData: () => Promise<void>;
-  retrySync: () => Promise<void>;
   exportBackup: () => void;
   restoreBackup: (backup: BackupData) => Promise<void>;
 }
 
-const DataContext = createContext<DataContextType | undefined>(undefined);
+export interface SharedWorkspace extends Workspace {
+  shared: true;
+  email: string;
+}
+
+export const DataContext = createContext<DataContextType | SharedWorkspace | undefined>(undefined);
 const CONFIG = 'pms.cloud';
 const conflict = '其他分頁已修改資料，請重新載入再編輯。';
 
@@ -256,7 +265,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 };
 
 // Hook for using data context
-export function useData(): DataContextType {
+export function useData() {
   const context = useContext(DataContext);
   if (!context) {
     throw new Error('useData must be used within a DataProvider');

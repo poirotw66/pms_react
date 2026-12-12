@@ -19,7 +19,7 @@ const ChevronRightIcon: React.FC<React.SVGProps<SVGSVGElement>> = (props) => (
 
 const HomePage: React.FC = () => {
   const navigate = useNavigate();
-  const { data, storageMode, isLoading, pendingSyncKeys, error } = useData();
+  const { data, storageMode, isLoading, pendingSyncKeys, error, shared } = useData();
   const [contracts] = useContracts();
   const [tenants] = useTenants();
   const [properties] = useProperties();
@@ -77,7 +77,7 @@ const HomePage: React.FC = () => {
   const upcoming = contracts.flatMap(c=>calculateRentPeriods(c,today).filter(p=>p.balance>0 && daysBetween(today,p.dueDate)>=0 && daysBetween(today,p.dueDate)<=3));
   const deposits = contracts.filter(c=>c.endDate < day && heldDeposit(c)>0);
   const stale = repairRequests.filter(r=>r.status!==RepairRequestStatus.COMPLETED && daysBetween(startOfDay(r.requestDate),today)>=7);
-  const lastExport = localStorage.getItem('pms.lastExport');
+  const lastExport = shared ? null : localStorage.getItem('pms.lastExport');
   const activeContractsCount = totals.leases.length;
   const futureLeases = contracts.filter(c => c.startDate > day).length;
   const missingSchedules = contracts.filter(annualIssue).length;
@@ -189,7 +189,7 @@ const HomePage: React.FC = () => {
         <button className="rounded-xl px-4 py-3 bg-primary-500/15 text-primary-400" onClick={()=>navigate('/collections')}>每月收租 · 3 天內到期 {upcoming.length} 期 →</button>
         {deposits.map(c=><button key={c.id} className="text-warning-400" onClick={()=>navigate('/contracts?view='+encodeURIComponent(c.id))}>{c.contractInternalId} 退租押金待處理 ${heldDeposit(c).toLocaleString()} →</button>)}
         {!!stale.length && <button className="text-warning-400" onClick={()=>navigate('/repair-requests')}>{stale.length} 筆報修超過 7 天 →</button>}
-        {(!lastExport || daysBetween(startOfDay(lastExport),today)>=30) && <p className="text-surface-400 my-auto">近 30 天未記錄匯出，請至系統設定備份。</p>}
+        {!shared && (!lastExport || daysBetween(startOfDay(lastExport),today)>=30) && <p className="text-surface-400 my-auto">近 30 天未記錄匯出，請至系統設定備份。</p>}
       </div>
       {/* Stats Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 lg:gap-6 mb-8">

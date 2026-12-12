@@ -86,7 +86,9 @@ npm run dev
 
 還原接受第 1 版 JSON 備份及完整的舊版六表物件。缺表、無效欄位、同表重複編號或遺失關聯時拒絕覆蓋。還原只修改本機，需重新登入並核對後才會繼續同步。
 
-Google Sheets 為選用功能。舊的公開 Web App 連線已停止使用。請依 [Google Sheets 設定指南](google-apps-script/SETUP.md) 建立僅限擁有者使用的 OAuth 連線。首次連線時先比對兩份資料。若有差異，請先分別備份再選擇同步方向。
+受邀者可從「系統設定 → 加入共用物業系統」貼上新版連結，開啟獨立的共用分頁。權限與部署方式請見[共用物業系統指南](google-apps-script/shared/README.md)。
+
+Google Sheets 個人同步為選用功能。舊的公開 Web App 連線已停止使用。請依 [Google Sheets 設定指南](google-apps-script/SETUP.md) 建立僅限擁有者使用的 OAuth 連線。首次連線時先比對兩份資料。若有差異，請先分別備份再選擇同步方向。
 
 ## 驗證及部署
 

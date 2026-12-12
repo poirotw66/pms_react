@@ -5,6 +5,7 @@ import { Routes, Route, Link, useLocation, Outlet } from 'react-router-dom';
 import { Page, NAV_ITEMS } from './constants.tsx';
 import { useData } from './contexts/DataContext.tsx';
 import HomePage from './components/HomePage.tsx';
+import { Modal } from './components/common/Modal.tsx';
 import SettingsModal from './components/SettingsModal.tsx';
 
 const Collections = React.lazy(() => import('./components/Collections.tsx'));
@@ -59,7 +60,8 @@ const App: React.FC = () => {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
-  const { storageMode, isLoading, error, refreshData, pendingSyncKeys, preview } = useData();
+  const workspace = useData();
+  const { storageMode, isLoading, error, refreshData, pendingSyncKeys, preview, shared } = workspace;
 
   const currentPageMeta = NAV_ITEMS.find(item => {
     if (item.path === '/') return location.pathname === '/';
@@ -69,7 +71,7 @@ const App: React.FC = () => {
   const handleRefresh = async () => {
     try {
       await refreshData();
-      if (storageMode === 'googleSheets' || preview) setIsSettingsOpen(true);
+      if (!shared && (storageMode === 'googleSheets' || preview)) setIsSettingsOpen(true);
     } catch (err) {
       console.error('Refresh failed', err);
     }
@@ -174,10 +176,10 @@ const App: React.FC = () => {
             )}
             <div className="flex-1 min-w-0 text-left">
               <p className="text-xs font-medium text-white">
-                {storageMode === 'googleSheets' ? 'Google Sheets' : '本機儲存'}
+                {shared ? '共用物業系統' : storageMode === 'googleSheets' ? 'Google Sheets' : '本機儲存'}
               </p>
               <p className="text-xs text-surface-500">
-                {storageMode === 'googleSheets' ? '雲端同步' : '瀏覽器'}
+                {shared ? '全體受邀者可編輯' : storageMode === 'googleSheets' ? '雲端同步' : '瀏覽器'}
               </p>
             </div>
             <SettingsIcon className="w-4 h-4 text-surface-500" />
@@ -246,7 +248,14 @@ const App: React.FC = () => {
             </div>
           </div>
 
-          {(pendingSyncKeys.length > 0 || preview) && <button onClick={() => setIsSettingsOpen(true)}
+          {shared && <div className="flex items-center justify-between gap-3 px-6 py-2 border-t border-white/10 text-sm">
+            {pendingSyncKeys.length ? <>
+              <span className="text-warning-400">修改尚未儲存，請勿關閉分頁。</span>
+              <button className="shrink-0 rounded-lg bg-primary-600 px-3 py-2 text-white" disabled={isLoading}
+                onClick={workspace.retrySync}>{isLoading ? '儲存中…' : '儲存到共用試算表'}</button>
+            </> : <span className="text-primary-400">共用模式 · {error ? '請確認連線' : isLoading ? '讀取中…' : '已同步'} · 可編輯全部物業</span>}
+          </div>}
+          {!shared && (pendingSyncKeys.length > 0 || preview) && <button onClick={() => setIsSettingsOpen(true)}
             className="px-6 py-2 text-sm text-warning-400 text-left">
             {preview ? '本機與雲端不同，請比對資料' : '尚有本機變更未同步'} · 開啟設定
           </button>}
@@ -261,7 +270,7 @@ const App: React.FC = () => {
         </header>
 
         {/* Main content */}
-        <main className="flex-grow animate-fade-in">
+        <main inert={shared && isLoading} className="flex-grow animate-fade-in">
           <React.Suspense fallback={<p className="p-6 text-surface-400">載入中…</p>}>
           <Routes>
             <Route path="/" element={<HomePage />} />
@@ -292,7 +301,10 @@ const App: React.FC = () => {
       </div>
 
       {/* Settings Modal */}
-      <SettingsModal isOpen={isSettingsOpen} onClose={() => setIsSettingsOpen(false)} />
+      {workspace.shared ? <Modal isOpen={isSettingsOpen} onClose={() => setIsSettingsOpen(false)} title="共用物業系統" size="sm">
+        <p className="break-all text-primary-400">{workspace.email}</p>
+        <p className="my-4 text-sm text-surface-300">您可查看及編輯全部物業。每次修改後請按上方「儲存到共用試算表」，確認已同步後再關閉分頁。共用資料不會存入本機資料庫。</p>
+      </Modal> : <SettingsModal isOpen={isSettingsOpen} onClose={() => setIsSettingsOpen(false)} />}
     </div>
   );
 };

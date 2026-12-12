@@ -22,7 +22,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "deploy": "npm run build && gh-pages -d dist",
-    "build:reminders": "node google-apps-script/reminders/build.mjs"
+    "build:reminders": "node google-apps-script/reminders/build.mjs",
+    "build:shared": "node google-apps-script/shared/build.mjs"
   },
   "dependencies": {
     "@noble/ciphers": "^2.5.0",

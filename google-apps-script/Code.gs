@@ -1,4 +1,4 @@
-// Deploy as a private API executable. Do not expose doGet or doPost.
+// Owner API entry point and private spreadsheet helpers.
 const TABLES = ['tenants', 'properties', 'contracts', 'repairRequests', 'individualAssets', 'potentialTenants'];
 
 function ownerSpreadsheet_() {
@@ -73,7 +73,10 @@ function buildRequests_(metadata, before, next) {
 }
 
 function runPms(request) {
-  const id = ownerSpreadsheet_();
+  return syncSpreadsheet_(ownerSpreadsheet_(), request);
+}
+
+function syncSpreadsheet_(id, request) {
   const lock = LockService.getScriptLock();
   lock.waitLock(15000);
   try {

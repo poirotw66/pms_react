@@ -1,3 +1,4 @@
+import { SharedLink } from './SharedLink.tsx';
 import { localDate } from '../lib/dates.ts';
 import { enableVault, unlocked } from '../services/vault.ts';
 import { STORAGE_KEYS } from '../services/backup.ts';
@@ -17,8 +18,10 @@ interface SettingsModalProps {
 }
 
 const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose }) => {
+  const context = useData();
+  if (context.shared) throw new Error('Local settings unavailable in a shared workspace');
   const { data, storageMode, config, preview, connect, resolve, disconnectGoogleSheets,
-    refreshData, isLoading, error, pendingSyncKeys, retrySync, exportBackup, restoreBackup } = useData();
+    refreshData, isLoading, error, pendingSyncKeys, retrySync, exportBackup, restoreBackup } = context;
   const [clientId, setClientId] = useState(config?.clientId ?? '');
   const [deploymentId, setDeploymentId] = useState(config?.deploymentId ?? '');
   const [ready, setReady] = useState(false);
@@ -124,6 +127,8 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose }) => {
             </span>
           </div>
         </div>
+
+        {isOpen && <SharedLink />}
 
         {/* 待同步提示 */}
         {pendingSyncKeys.length > 0 && (
