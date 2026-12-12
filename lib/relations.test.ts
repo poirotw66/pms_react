@@ -114,8 +114,8 @@ describe('buildDeleteConfirmMessage', () => {
     expect(message).toContain('王大明');
     expect(message).toContain('合約 1 筆');
     expect(message).toContain('報修紀錄 1 筆');
-    expect(message).toContain('N/A');
-    expect(message).toContain('仍要繼續刪除嗎？');
+    expect(message).toContain('無法刪除');
+    expect(message).not.toContain('仍要繼續刪除嗎？');
   });
 
   it('筆數多於樣本時標示「等 N 筆」', () => {

@@ -55,7 +55,7 @@ const App: React.FC = () => {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
-  const { storageMode, isLoading, error, refreshData, pendingSyncKeys, retrySync } = useData();
+  const { storageMode, isLoading, error, refreshData, pendingSyncKeys, preview } = useData();
 
   const currentPageMeta = NAV_ITEMS.find(item => {
     if (item.path === '/') return location.pathname === '/';
@@ -65,8 +65,9 @@ const App: React.FC = () => {
   const handleRefresh = async () => {
     try {
       await refreshData();
+      if (storageMode === 'googleSheets' || preview) setIsSettingsOpen(true);
     } catch (err) {
-      console.error('重新載入失敗:', err);
+      console.error('Refresh failed', err);
     }
   };
 
@@ -181,7 +182,7 @@ const App: React.FC = () => {
       </aside>
 
       {/* Main content area */}
-      <div className="flex-1 flex flex-col md:ml-72 relative z-10">
+      <div className="flex-1 min-w-0 flex flex-col md:ml-72 relative z-10">
         {/* Top header */}
         <header className="sticky top-0 z-30 glass-card border-b border-white/5">
           <div className="flex items-center justify-between px-6 py-4">
@@ -240,20 +241,15 @@ const App: React.FC = () => {
             </div>
           </div>
 
+          {(pendingSyncKeys.length > 0 || preview) && <button onClick={() => setIsSettingsOpen(true)}
+            className="px-6 py-2 text-sm text-warning-400 text-left">
+            {preview ? '本機與雲端不同，請比對資料' : '尚有本機變更未同步'} · 開啟設定
+          </button>}
           {/* Error banner */}
           {error && (
             <div className="px-6 py-2 bg-danger-500/10 border-t border-danger-500/20">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-sm text-danger-400">⚠️ {error}</p>
-                {pendingSyncKeys.length > 0 && (
-                  <button
-                    onClick={() => { void retrySync(); }}
-                    disabled={isLoading}
-                    className="px-3 py-1.5 text-xs font-medium rounded-lg bg-danger-500/20 hover:bg-danger-500/30 text-danger-400 transition-colors disabled:opacity-50"
-                  >
-                    重試同步
-                  </button>
-                )}
               </div>
             </div>
           )}

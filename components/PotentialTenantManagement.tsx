@@ -56,9 +56,9 @@ const PotentialTenantManagement: React.FC = () => {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (editingId) {
-      setPotentialTenants(potentialTenants.map(pt => pt.id === editingId ? { ...currentPotentialTenant, id: editingId } : pt));
+      if (!setPotentialTenants(potentialTenants.map(pt => pt.id === editingId ? { ...currentPotentialTenant, id: editingId } : pt))) return;
     } else {
-      setPotentialTenants([...potentialTenants, { ...currentPotentialTenant, id: crypto.randomUUID() }]);
+      if (!setPotentialTenants([...potentialTenants, { ...currentPotentialTenant, id: crypto.randomUUID() }])) return;
     }
     closeModal();
   };

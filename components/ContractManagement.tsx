@@ -7,15 +7,18 @@ import { Input, Button, Select, FormGroup, Card } from './common/FormControls.ts
 import { PlusIcon, EditIcon, DeleteIcon, ViewIcon, MoneyIcon, CalendarDaysIcon, BellAlertIcon, DEFAULT_CONTRACT, DocumentTextIcon } from '../constants.tsx';
 import {
   calculateRentPeriods,
-  autoMatchBackPayments,
   getContractStatus,
   getOverduePeriods,
   hasMissingAnnualSchedule,
   isContractExpiringSoon,
 } from '../lib/rentPeriods.ts';
 
+import { localDate, startOfDay } from '../lib/dates.ts';
+import { duplicateReceipts, recordPayment } from '../lib/payments.ts';
+
 const ContractManagement: React.FC = () => {
   const [contracts, setContracts] = useContracts();
+  const duplicateIds = React.useMemo(() => duplicateReceipts(contracts), [contracts]);
   const [tenants] = useTenants();
   const [properties] = useProperties();
 
@@ -128,6 +131,7 @@ const ContractManagement: React.FC = () => {
       // Set default payment due day based on payment cycle
       const defaultContract = {
         ...DEFAULT_CONTRACT,
+        paymentRecords: [],
         paymentDueDay: 1, // Default to 1st of month
         annualPaymentDates: []
       };
@@ -149,9 +153,9 @@ const ContractManagement: React.FC = () => {
       setEditingPaymentRecordId(payment.id);
     } else {
       setCurrentPaymentRecord({
-        paymentDate: new Date().toISOString().split('T')[0],
+        paymentDate: localDate(),
         method: '轉帳',
-        isConfirmed: true
+        isConfirmed: false
       });
       setEditingPaymentRecordId(null);
     }
@@ -170,7 +174,7 @@ const ContractManagement: React.FC = () => {
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
     const { name, value, type } = e.target;
-    if (name === 'rentAmount') {
+    if (['rentAmount', 'deposit', 'depositReturned'].includes(name)) {
       setCurrentContract(prev => ({ ...prev, [name]: parseFloat(value) || 0 }));
     } else if (name === 'paymentDueDay') {
       const day = parseInt(value) || 1;
@@ -236,66 +240,25 @@ const ContractManagement: React.FC = () => {
     const checked = (e.target as HTMLInputElement).checked;
     setCurrentPaymentRecord(prev => ({
       ...prev,
-      [name]: type === 'checkbox' ? checked : (name === 'amount' ? parseFloat(value) : value)
+      [name]: type === 'checkbox' ? checked : (name === 'amount' || name === 'periodNumber' ? (value ? Number(value) : undefined) : value)
     }));
   };
 
   const handleSavePaymentRecord = () => {
-    if (!currentContract || !currentPaymentRecord.paymentDate || currentPaymentRecord.amount === undefined || currentPaymentRecord.amount === null) {
-      alert('請填寫收款日期和金額');
-      return;
+    const { paymentDate, amount, method, isConfirmed, periodNumber } = currentPaymentRecord;
+    if (!paymentDate || !amount || (isConfirmed && paymentDate > localDate())) {
+      return alert('請填寫正確的日期與金額。未來的款項請保留為待確認。');
     }
-
-    const updatedContract = { ...currentContract };
-    if (!updatedContract.paymentRecords) {
-      updatedContract.paymentRecords = [];
+    let updatedContract: Contract;
+    try {
+      updatedContract = recordPayment(currentContract, {
+        id: editingPaymentRecordId ?? crypto.randomUUID(), paymentDate, amount,
+        method: method || '轉帳', isConfirmed: !!isConfirmed, periodNumber,
+      });
+    } catch (error) {
+      return alert((error as Error).message);
     }
-
-    // For non-annual payment cycles, automatically mark as confirmed when saving
-    const shouldAutoConfirm = updatedContract.paymentCycle !== PaymentCycle.ANNUALLY;
-
-    let newPayment: PaymentRecord;
-    if (editingPaymentRecordId) {
-      newPayment = {
-        ...currentPaymentRecord,
-        id: editingPaymentRecordId,
-        isConfirmed: shouldAutoConfirm ? true : (currentPaymentRecord.isConfirmed || false)
-      } as PaymentRecord;
-      updatedContract.paymentRecords = updatedContract.paymentRecords.map(pr =>
-        pr.id === editingPaymentRecordId ? newPayment : pr
-      );
-    } else {
-      newPayment = {
-        id: crypto.randomUUID(),
-        paymentDate: currentPaymentRecord.paymentDate!,
-        amount: currentPaymentRecord.amount!,
-        method: currentPaymentRecord.method || '轉帳',
-        isConfirmed: shouldAutoConfirm ? true : (currentPaymentRecord.isConfirmed || false),
-      };
-      updatedContract.paymentRecords.push(newPayment);
-    }
-
-    // Auto-match back payments for non-annual payment cycles
-    if (shouldAutoConfirm && updatedContract.paymentCycle !== PaymentCycle.ANNUALLY) {
-      const matchedPeriods = autoMatchBackPayments(updatedContract, newPayment);
-
-      if (matchedPeriods.length > 0) {
-        // Show confirmation message with details for each period
-        const periodDetails = matchedPeriods
-          .sort((a, b) => a.periodNumber - b.periodNumber)
-          .map(p => `第${p.periodNumber}期（金額：$${p.amount.toLocaleString()}）`)
-          .join('\n');
-        const totalAmount = matchedPeriods.reduce((sum, p) => sum + p.amount, 0);
-
-        if (matchedPeriods.length === 1) {
-          alert(`已自動對應補繳款項：\n${periodDetails}`);
-        } else {
-          alert(`已自動對應補繳款項：\n${periodDetails}\n\n共${matchedPeriods.length}期，總金額：$${totalAmount.toLocaleString()}`);
-        }
-      }
-    }
-
-    setContracts(contracts.map(c => c.id === updatedContract.id ? updatedContract : c));
+    if (!setContracts(prev => prev.map(c => c.id === updatedContract.id ? updatedContract : c))) return;
     setIsPaymentModalOpen(false);
     setCurrentPaymentRecord({});
     setEditingPaymentRecordId(null);
@@ -304,34 +267,59 @@ const ContractManagement: React.FC = () => {
 
   const removePaymentRecord = (contractId: string, paymentRecordId: string) => {
     const contractToUpdate = contracts.find(c => c.id === contractId);
-    if (!contractToUpdate) return;
+    if (!contractToUpdate || !window.confirm('確定要移除此筆收款並重新計算待收金額嗎？')) return;
 
     const updatedPaymentRecords = contractToUpdate.paymentRecords.filter(pr => pr.id !== paymentRecordId);
     const updatedContract = { ...contractToUpdate, paymentRecords: updatedPaymentRecords };
 
-    setContracts(contracts.map(c => c.id === contractId ? updatedContract : c));
+    if (!setContracts(contracts.map(c => c.id === contractId ? updatedContract : c))) return;
     if (isViewModalOpen) setCurrentContract(updatedContract);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    const { startDate, endDate, rentAmount, deposit = 0, depositReturned = 0, annualPaymentDates } = currentContract;
+    if (!startDate || endDate < startDate || !Number.isSafeInteger(rentAmount) || rentAmount <= 0) {
+      return alert('請確認租期起訖日與每月租金。');
+    }
+    if (depositReturned > deposit || deposit < 0 || depositReturned < 0) return alert('退還金額不得超過已收押金。');
+    if (currentContract.paymentCycle === PaymentCycle.ANNUALLY &&
+        (!annualPaymentDates?.length || annualPaymentDates.some(a => !a.date || !Number.isSafeInteger(a.amount) || a.amount <= 0))) {
+      return alert('請補齊年繳排程的收款日期及正整數金額。');
+    }
+    if (contracts.some(c => c.id !== editingId && c.contractInternalId.trim() === currentContract.contractInternalId.trim())) {
+      return alert('合約編號已使用。');
+    }
+    const original = contracts.find(c => c.id === editingId);
+    if (original?.paymentRecords?.some(r => r.periodNumber) &&
+        (original.startDate !== startDate || original.paymentCycle !== currentContract.paymentCycle ||
+         JSON.stringify(original.annualPaymentDates) !== JSON.stringify(annualPaymentDates)) &&
+        !confirm('這份合約有指定抵扣期別的收款。修改後期別可能改變，確定要繼續並重新核對嗎？')) return;
+    const overlap = contracts.some(c => c.id !== editingId && c.propertyId === currentContract.propertyId &&
+      c.startDate <= endDate && c.endDate >= startDate);
+    if (overlap && !window.confirm('此物件已有租期重疊的合約。確認為合租或其他例外情形嗎？')) return;
     if (!currentContract.propertyId || !currentContract.tenantId) {
       alert("請選擇物件和承租人");
       return;
     }
     if (editingId) {
-      setContracts(contracts.map(c => c.id === editingId ? { ...currentContract, id: editingId } : c));
+      if (!setContracts(contracts.map(c => c.id === editingId ? { ...currentContract, id: editingId } : c))) return;
     } else {
-      setContracts([...contracts, { ...currentContract, id: crypto.randomUUID(), paymentRecords: currentContract.paymentRecords || [] }]);
+      if (!setContracts([...contracts, { ...currentContract, id: crypto.randomUUID(), paymentRecords: [] }])) return;
     }
     closeModal();
   };
 
   const handleDelete = (id: string) => {
+    const contract = contracts.find(c => c.id === id);
+    if (contract?.paymentRecords?.length || contract?.deposit) return alert('請保留有收款或押金紀錄的合約，退租時可調整結束日期。');
     if (window.confirm('確定要刪除此合約嗎？')) {
       setContracts(contracts.filter(c => c.id !== id));
     }
   };
+
+  const rentPeriods = React.useMemo(() => calculateRentPeriods(currentContract), [currentContract]);
+  const outstanding = getOverduePeriods(currentContract).reduce((sum, period) => sum + period.balance, 0);
 
   // Memoize contract status to avoid recalculating on every render
   const contractStatusCache = React.useMemo(() => {
@@ -340,7 +328,7 @@ const ContractManagement: React.FC = () => {
       try {
         cache.set(contract.id, getContractStatus(contract));
       } catch (error) {
-        console.error('Error calculating contract status:', error, contract);
+        console.error('Error calculating contract status:', error);
         cache.set(contract.id, { label: '錯誤', badge: 'badge-danger' });
       }
     });
@@ -392,6 +380,11 @@ const ContractManagement: React.FC = () => {
 
   return (
     <div className="p-6 lg:p-8">
+      {duplicateIds.size > 0 && (
+        <p role="alert" className="alert-warning p-4 rounded-xl mb-4 text-warning-400">
+          有 {duplicateIds.size} 筆收款出現在多份合約，請在合約詳情核對標示的款項。原紀錄與金額仍保留。
+        </p>
+      )}
       {/* Header Actions */}
       <div className="flex flex-col sm:flex-row gap-4 justify-between items-start sm:items-center mb-6">
         <div className="flex flex-col sm:flex-row gap-4 w-full sm:w-auto">
@@ -522,6 +515,7 @@ const ContractManagement: React.FC = () => {
                       </td>
                       <td className="px-6 py-4">
                         <span className={`badge ${status.badge}`}>{status.label}</span>
+                        {contract.paymentRecords?.some(r => duplicateIds.has(r.id)) && <span className="badge badge-danger">跨合約重複</span>}
                       </td>
                       <td className="px-6 py-4">
                         <div className="flex items-center justify-end gap-2">
@@ -608,7 +602,7 @@ const ContractManagement: React.FC = () => {
                 />
                 <Input
                   label="結束日期"
-                  name="endDate"
+                  name="endDate" min={currentContract.startDate}
                   type="date"
                   value={currentContract.endDate}
                   onChange={handleInputChange}
@@ -619,7 +613,7 @@ const ContractManagement: React.FC = () => {
 
             <FormGroup title="租金資訊">
               <Input
-                label="租金金額 (NT$)"
+                label="每月租金 (NT$)" min="1"
                 name="rentAmount"
                 type="number"
                 value={currentContract.rentAmount}
@@ -636,6 +630,10 @@ const ContractManagement: React.FC = () => {
                 required
               />
 
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Input label="已收押金 (NT$)" name="deposit" type="number" min="0" value={currentContract.deposit ?? ''} onChange={handleInputChange} />
+                <Input label="已退押金 (NT$)" name="depositReturned" type="number" min="0" max={currentContract.deposit ?? 0} value={currentContract.depositReturned ?? ''} onChange={handleInputChange} />
+              </div>
               {/* Payment Due Date Configuration */}
               {currentContract.paymentCycle !== PaymentCycle.ANNUALLY && (
                 <div>
@@ -659,9 +657,7 @@ const ContractManagement: React.FC = () => {
                     </span>
                   </div>
                   <p className="text-xs text-surface-500 mt-1">
-                    {currentContract.paymentCycle === PaymentCycle.MONTHLY && '例如：1 表示每月1號繳款'}
-                    {currentContract.paymentCycle === PaymentCycle.QUARTERLY && '例如：1 表示每季第一個月（1、4、7、10月）1號繳款'}
-                    {currentContract.paymentCycle === PaymentCycle.SEMIANNUALLY && '例如：1 表示每半年第一個月（1、7月）1號繳款'}
+                    依起租日切期。收款日限於該期內，超過月底取月底。末期不足一個月時依該租月天數比例計算，四捨五入至元。
                   </p>
                 </div>
               )}
@@ -775,6 +771,7 @@ const ContractManagement: React.FC = () => {
               </div>
             </div>
 
+            <p className="text-sm text-surface-300">已收押金 ${(currentContract.deposit ?? 0).toLocaleString()} · 已退 ${(currentContract.depositReturned ?? 0).toLocaleString()} · 尚持有 ${((currentContract.deposit ?? 0) - (currentContract.depositReturned ?? 0)).toLocaleString()}</p>
             {/* Status Alerts */}
             {isContractExpiringSoon(currentContract.endDate) && (
               <div className="alert-warning p-4 rounded-xl flex items-center gap-3">
@@ -782,10 +779,10 @@ const ContractManagement: React.FC = () => {
                 <p className="text-sm text-warning-400">合約即將在30天內到期，請注意續約事宜</p>
               </div>
             )}
-            {getOverduePeriods(currentContract).length > 0 && (
+            {outstanding > 0 && (
               <div className="alert-danger p-4 rounded-xl flex items-center gap-3">
                 <BellAlertIcon className="w-5 h-5 text-danger-400" />
-                <p className="text-sm text-danger-400">本期租金即將到期或已逾期，請確認收款</p>
+                <p className="text-sm text-danger-400">到期未收 ${outstanding.toLocaleString()}</p>
               </div>
             )}
 
@@ -802,7 +799,7 @@ const ContractManagement: React.FC = () => {
               </div>
 
               {(() => {
-                const rentPeriods = calculateRentPeriods(currentContract);
+
                 if (rentPeriods.length === 0) {
                   // 年繳的期數完全由收款排程決定，沒設定就算不出任何一期，
                   // 這裡明確指出原因與下一步，而不是只顯示「尚無資料」。
@@ -847,46 +844,10 @@ const ContractManagement: React.FC = () => {
                             return `${year}-${month}-${day}`;
                           };
 
-                          // Determine period status based on payment status and due date
-                          const today = new Date();
-                          today.setHours(0, 0, 0, 0);
-                          const dueDate = new Date(period.dueDate);
-                          dueDate.setHours(0, 0, 0, 0);
-
-                          let statusLabel: string;
-                          let statusBadge: string;
-
-                          if (period.isPaid) {
-                            // For multi-period payments, check if the payment covers all matched periods
-                            const paymentRecord = period.paymentRecord;
-                            if (paymentRecord) {
-                              // Find all periods covered by this payment
-                              const periodsFromThisPayment = rentPeriods.filter(p =>
-                                p.paymentRecord?.id === paymentRecord.id || p.matchedPaymentId === paymentRecord.id
-                              );
-                              const expectedTotalAmount = periodsFromThisPayment.reduce((sum, p) => sum + p.amount, 0);
-                              const tolerance = periodsFromThisPayment.length; // Allow 1 NT$ per period
-                              const amountDifference = Math.abs(paymentRecord.amount - expectedTotalAmount);
-
-                              // If amount difference is more than tolerance, show payment anomaly
-                              if (amountDifference > tolerance) {
-                                statusLabel = '款項異常';
-                                statusBadge = 'badge-danger';
-                              } else {
-                                statusLabel = '已繳交';
-                                statusBadge = 'badge-success';
-                              }
-                            } else {
-                              statusLabel = '已繳交';
-                              statusBadge = 'badge-success';
-                            }
-                          } else if (today < dueDate) {
-                            statusLabel = '未到時間';
-                            statusBadge = 'badge-info';
-                          } else {
-                            statusLabel = '待收款';
-                            statusBadge = 'badge-warning';
-                          }
+                          const partial = !period.isPaid && period.allocations.length > 0;
+                          const due = startOfDay(new Date()) >= period.dueDate;
+                          const statusLabel = period.isPaid ? '已繳交' : partial ? '部分收款' : due ? '待收款' : '未到時間';
+                          const statusBadge = period.isPaid ? 'badge-success' : due ? 'badge-warning' : 'badge-info';
 
                           return (
                             <tr key={period.periodNumber}>
@@ -895,14 +856,16 @@ const ContractManagement: React.FC = () => {
                                 {formatDate(period.startDate)} ~ {formatDate(period.endDate)}
                               </td>
                               <td className="px-4 py-3 text-sm text-surface-300">{formatDate(period.dueDate)}</td>
-                              <td className="px-4 py-3 text-sm text-white font-medium">${period.amount.toLocaleString()}</td>
+                              <td className="px-4 py-3 text-sm text-white font-medium">${period.amount.toLocaleString()}
+                                <p className="text-xs text-surface-300">已收 ${(period.amount - period.balance).toLocaleString()} · 待收 ${period.balance.toLocaleString()}</p>
+                              </td>
                               <td className="px-4 py-3">
                                 <span className={`badge ${statusBadge}`}>
                                   {statusLabel}
                                 </span>
                               </td>
                               <td className="px-4 py-3 text-sm text-surface-400">
-                                {period.paymentRecord?.paymentDate || '-'}
+                                {period.allocations.map(a => a.payment.paymentDate).join('、') || '-'}
                               </td>
                             </tr>
                           );
@@ -945,39 +908,15 @@ const ContractManagement: React.FC = () => {
                     </thead>
                     <tbody>
                       {(currentContract.paymentRecords || []).map(pr => {
-                        // Find ALL periods matched to this payment record
-                        const rentPeriods = calculateRentPeriods(currentContract);
-                        const matchedPeriods = rentPeriods.filter(period =>
-                          period.paymentRecord?.id === pr.id || period.matchedPaymentId === pr.id
-                        );
-
-                        // Calculate expected total amount for all matched periods
-                        const expectedTotalAmount = matchedPeriods.reduce((sum, p) => sum + p.amount, 0);
-
-                        // For annual contracts, check if amount matches expected amount
-                        let amountStatus: { label: string; badge: string } | null = null;
-                        if (currentContract.paymentCycle === PaymentCycle.ANNUALLY && pr.isConfirmed && matchedPeriods.length > 0) {
-                          const amountDifference = Math.abs(pr.amount - expectedTotalAmount);
-                          if (amountDifference > 1) {
-                            amountStatus = { label: '款項異常', badge: 'badge-danger' };
-                          }
-                        }
-
-                        // For monthly payments, check if payment matches expected periods
-                        if (currentContract.paymentCycle === PaymentCycle.MONTHLY && pr.isConfirmed && matchedPeriods.length > 0) {
-                          const amountDifference = Math.abs(pr.amount - expectedTotalAmount);
-                          // Allow 1 NT$ tolerance per period
-                          if (amountDifference > matchedPeriods.length) {
-                            amountStatus = { label: '款項異常', badge: 'badge-danger' };
-                          }
-                        }
-
+                        const matchedPeriods = rentPeriods.filter(p => p.allocations.some(a => a.payment.id === pr.id));
+                        const applied = matchedPeriods.flatMap(p => p.allocations).reduce((sum, a) => sum + (a.payment.id === pr.id ? a.amount : 0), 0);
+                        const unallocated = pr.isConfirmed ? pr.amount - applied : 0;
                         return (
                           <tr key={pr.id}>
                             <td className="px-4 py-3 text-sm text-surface-300">{pr.paymentDate}</td>
                             <td className="px-4 py-3">
                               <div className="flex flex-col gap-1">
-                                <span className="text-sm text-white font-medium">${pr.amount.toLocaleString()}</span>
+                                <span className="text-sm text-white font-medium">${pr.amount?.toLocaleString() ?? '待核對'}</span>
                                 {matchedPeriods.length > 0 && (
                                   <span className="text-xs text-surface-500">
                                     {matchedPeriods.length === 1 ? (
@@ -995,11 +934,8 @@ const ContractManagement: React.FC = () => {
                                 <span className={`badge ${pr.isConfirmed ? 'badge-success' : 'badge-warning'}`}>
                                   {pr.isConfirmed ? '已確認' : '待確認'}
                                 </span>
-                                {amountStatus && (
-                                  <span className={`badge ${amountStatus.badge} text-xs`}>
-                                    {amountStatus.label}
-                                  </span>
-                                )}
+                                {duplicateIds.has(pr.id) && <span className="badge badge-danger">跨合約重複，請核對</span>}
+                                {unallocated > 0 && <span className="badge badge-warning">未分攤 ${unallocated.toLocaleString()}</span>}
                               </div>
                             </td>
                             <td className="px-4 py-3">
@@ -1044,14 +980,12 @@ const ContractManagement: React.FC = () => {
       {isPaymentModalOpen && currentContract && (
         <Modal isOpen={isPaymentModalOpen} onClose={() => setIsPaymentModalOpen(false)} title={editingPaymentRecordId ? "編輯收款記錄" : "新增收款記錄"} size="md">
           <div className="space-y-4">
-            {currentContract.paymentCycle !== PaymentCycle.ANNUALLY && (
-              <div className="p-4 rounded-xl bg-info-500/10 border border-info-500/20">
-                <p className="text-xs text-info-400">
-                  💡 對於{currentContract.paymentCycle}租客，輸入收款日期和金額後，系統會自動將對應期間的租金狀態更新為「已繳交」
-                </p>
-              </div>
-            )}
-
+            <p className="text-sm text-surface-300">
+              請勾選「已確認收款」才會扣抵。自動分攤優先抵當期，再補最早欠款及預繳。年繳自動比對應收日前後 30 天內的排程。
+            </p>
+            <Select label="指定抵扣期別" name="periodNumber" value={currentPaymentRecord.periodNumber ?? ''}
+              options={rentPeriods.map(p => ({ value: p.periodNumber, label: `第 ${p.periodNumber} 期 · ${localDate(p.dueDate)}` }))}
+              onChange={handlePaymentRecordChange} hint="留空自動分攤。指定期別後，超額款會保留為未分攤。" />
             <Input
               label="收款日期"
               type="date"
@@ -1063,8 +997,8 @@ const ContractManagement: React.FC = () => {
             <Input
               label="收款金額 (NT$)"
               type="number"
-              name="amount"
-              value={currentPaymentRecord.amount === undefined ? '' : String(currentPaymentRecord.amount)}
+              name="amount" min="1"
+              value={currentPaymentRecord.amount == null ? '' : String(currentPaymentRecord.amount)}
               onChange={handlePaymentRecordChange}
               placeholder="請輸入金額"
               required

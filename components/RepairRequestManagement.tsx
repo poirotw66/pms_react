@@ -1,7 +1,8 @@
+import { localDate } from '../lib/dates.ts';
 import React, { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { TenantRepairRequest, RepairRequestStatus } from '../types.ts';
-import { useRepairRequests, useTenants, useProperties } from '../contexts/DataContext.tsx';
+import { useRepairRequests, useTenants, useProperties, useIndividualAssets } from '../contexts/DataContext.tsx';
 import { Modal } from './common/Modal.tsx';
 import { Input, Button, Select, TextArea, FormGroup, Card } from './common/FormControls.tsx';
 import { PlusIcon, EditIcon, DeleteIcon, ViewIcon, DEFAULT_REPAIR_REQUEST, WrenchScrewdriverIcon } from '../constants.tsx';
@@ -10,6 +11,7 @@ const RepairRequestManagement: React.FC = () => {
   const [repairRequests, setRepairRequests] = useRepairRequests();
   const [tenants] = useTenants();
   const [properties] = useProperties();
+  const [assets] = useIndividualAssets();
   const [searchParams, setSearchParams] = useSearchParams();
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('');
@@ -38,7 +40,7 @@ const RepairRequestManagement: React.FC = () => {
       setCurrentRequest(request);
       setEditingId(request.id);
     } else {
-      setCurrentRequest({...DEFAULT_REPAIR_REQUEST, requestDate: new Date().toISOString().split('T')[0]});
+      setCurrentRequest({...DEFAULT_REPAIR_REQUEST, requestDate: localDate()});
       setEditingId(null);
     }
     setIsModalOpen(true);
@@ -58,7 +60,9 @@ const RepairRequestManagement: React.FC = () => {
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
     const { name, value } = e.target;
-    if (name.startsWith('resolutionDetails.')) {
+    if (name === 'propertyId') {
+      setCurrentRequest(prev => ({ ...prev, propertyId: value, assetId: undefined }));
+    } else if (name.startsWith('resolutionDetails.')) {
       const fieldKey = name.split('.')[1] as keyof NonNullable<TenantRepairRequest['resolutionDetails']>;
       setCurrentRequest(prev => {
         const baseDetails = prev.resolutionDetails || { method: '', vendor: '', cost: undefined, completionDate: '', notes: '' };
@@ -94,6 +98,8 @@ const RepairRequestManagement: React.FC = () => {
       return;
     }
 
+    if (currentRequest.status === RepairRequestStatus.COMPLETED && (!currentRequest.resolutionDetails?.completionDate ||
+        currentRequest.resolutionDetails.completionDate < currentRequest.requestDate)) return alert('結案日期不可早於報修日期。');
     let finalResolutionDetails = currentRequest.resolutionDetails;
     if (currentRequest.status === RepairRequestStatus.COMPLETED && currentRequest.resolutionDetails) {
       if(!currentRequest.resolutionDetails.method) {
@@ -103,13 +109,13 @@ const RepairRequestManagement: React.FC = () => {
 
     const requestToSave: TenantRepairRequest = {
       ...currentRequest,
-      resolutionDetails: currentRequest.status === RepairRequestStatus.COMPLETED ? finalResolutionDetails : undefined,
+      resolutionDetails: finalResolutionDetails,
     };
 
     if (editingId) {
-      setRepairRequests(repairRequests.map(r => r.id === editingId ? { ...requestToSave, id: editingId } : r));
+      if (!setRepairRequests(repairRequests.map(r => r.id === editingId ? { ...requestToSave, id: editingId } : r))) return;
     } else {
-      setRepairRequests([...repairRequests, { ...requestToSave, id: crypto.randomUUID() }]);
+      if (!setRepairRequests([...repairRequests, { ...requestToSave, id: crypto.randomUUID() }])) return;
     }
     closeModal();
   };
@@ -273,17 +279,21 @@ const RepairRequestManagement: React.FC = () => {
             <FormGroup title="報修資訊">
               <Input label="報修日期" name="requestDate" type="date" value={currentRequest.requestDate} onChange={handleInputChange} required />
               <Select label="物件" name="propertyId" value={currentRequest.propertyId} onChange={handleInputChange} options={properties.map(p => ({ value: p.id, label: `${p.propertyInternalId} - ${p.address}` }))} required />
+              <Select label="維修設備（選填）" name="assetId" value={currentRequest.assetId ?? ''} onChange={handleInputChange}
+                options={assets.filter(a => a.propertyId === currentRequest.propertyId).map(a => ({ value: a.id, label: a.nameBrandModel + (a.serialNumber ? ' · ' + a.serialNumber : '') }))} />
               <Select label="承租人" name="tenantId" value={currentRequest.tenantId} onChange={handleInputChange} options={tenants.map(t => ({ value: t.id, label: t.name }))} required />
               <TextArea label="報修內容" name="description" value={currentRequest.description} onChange={handleInputChange} placeholder="詳細描述損壞情況、地點等" required />
               <Select label="狀態" name="status" value={currentRequest.status} onChange={handleInputChange} options={statusOptions} required />
             </FormGroup>
 
+            {currentRequest.status !== RepairRequestStatus.COMPLETED && currentRequest.resolutionDetails &&
+              <p className="text-sm text-warning-400">已保留先前的結案資料，重新結案時可繼續編輯。</p>}
             {currentRequest.status === RepairRequestStatus.COMPLETED && (
               <FormGroup title="結案資訊">
                 <TextArea label="修繕方式" name="resolutionDetails.method" value={currentRequest.resolutionDetails?.method || ''} onChange={handleInputChange} placeholder="描述修繕方式" />
                 <Input label="修繕廠商/人員" name="resolutionDetails.vendor" value={currentRequest.resolutionDetails?.vendor || ''} onChange={handleInputChange} placeholder="例：XXX水電行" />
-                <Input label="費用 (NT$)" name="resolutionDetails.cost" type="number" value={currentRequest.resolutionDetails?.cost === undefined ? '' : String(currentRequest.resolutionDetails.cost)} onChange={handleInputChange} placeholder="請輸入費用" />
-                <Input label="結案日期" name="resolutionDetails.completionDate" type="date" value={currentRequest.resolutionDetails?.completionDate || ''} onChange={handleInputChange} />
+                <Input label="費用 (NT$)" name="resolutionDetails.cost" min="0" type="number" value={currentRequest.resolutionDetails?.cost === undefined ? '' : String(currentRequest.resolutionDetails.cost)} onChange={handleInputChange} placeholder="請輸入費用" />
+                <Input label="結案日期" name="resolutionDetails.completionDate" required min={currentRequest.requestDate} type="date" value={currentRequest.resolutionDetails?.completionDate || ''} onChange={handleInputChange} />
                 <TextArea label="備註" name="resolutionDetails.notes" value={currentRequest.resolutionDetails?.notes || ''} onChange={handleInputChange} placeholder="其他備註事項" />
               </FormGroup>
             )}
@@ -313,6 +323,7 @@ const RepairRequestManagement: React.FC = () => {
               <div className="p-4 rounded-xl bg-surface-800/50 border border-white/5">
                 <p className="text-xs text-surface-500 mb-1">物件</p>
                 <p className="text-sm font-medium text-white">{getPropertyAddress(currentRequest.propertyId)}</p>
+                {currentRequest.assetId && <p className="text-sm text-primary-400">{assets.find(a => a.id === currentRequest.assetId)?.nameBrandModel}</p>}
               </div>
               <div className="p-4 rounded-xl bg-surface-800/50 border border-white/5">
                 <p className="text-xs text-surface-500 mb-1">承租人</p>

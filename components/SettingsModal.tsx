@@ -2,8 +2,9 @@ import React, { useRef, useState } from 'react';
 import { Modal } from './common/Modal.tsx';
 import { Input, Button, FormGroup } from './common/FormControls.tsx';
 import { useData } from '../contexts/DataContext.tsx';
-import { getGoogleSheetsApiUrl } from '../services/googleSheets.ts';
-import { DATA_KEYS, DATA_LABELS, countRecords, readBackupFile } from '../services/backup.ts';
+import { loadIdentity } from '../services/googleSheets.ts';
+import { previousSnapshot, LEGACY_URL } from '../services/storage.ts';
+import { downloadBackup, DATA_KEYS, DATA_LABELS, countRecords, readBackupFile } from '../services/backup.ts';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -11,69 +12,34 @@ interface SettingsModalProps {
 }
 
 const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose }) => {
-  const {
-    data,
-    storageMode,
-    isGoogleSheetsConfigured,
-    configureGoogleSheets,
-    disconnectGoogleSheets,
-    importToGoogleSheets,
-    isLoading,
-    error,
-    pendingSyncKeys,
-    retrySync,
-    exportBackup,
-    restoreBackup,
-  } = useData();
-
-  const [apiUrl, setApiUrl] = useState(getGoogleSheetsApiUrl());
-  const [localError, setLocalError] = useState<string | null>(null);
-  const [isImporting, setIsImporting] = useState(false);
-  const [importSuccess, setImportSuccess] = useState(false);
+  const { data, storageMode, config, preview, connect, resolve, disconnectGoogleSheets,
+    refreshData, isLoading, error, pendingSyncKeys, retrySync, exportBackup, restoreBackup } = useData();
+  const [clientId, setClientId] = useState(config?.clientId ?? '');
+  const [deploymentId, setDeploymentId] = useState(config?.deploymentId ?? '');
+  const [ready, setReady] = useState(false);
+  const [localError, setLocalError] = useState('');
+  const linked = storageMode === 'googleSheets';
+  const previous = isOpen ? previousSnapshot() : null;
   const [backupMessage, setBackupMessage] = useState<string | null>(null);
   const [backupError, setBackupError] = useState<string | null>(null);
   const [isRestoring, setIsRestoring] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const handleConnect = () => {
-    if (!apiUrl.trim()) {
-      setLocalError('請輸入 Google Apps Script Web App URL');
-      return;
-    }
-    
-    if (!apiUrl.startsWith('https://script.google.com/')) {
-      setLocalError('URL 格式不正確，應該以 https://script.google.com/ 開頭');
-      return;
-    }
-    
-    setLocalError(null);
-    configureGoogleSheets(apiUrl.trim());
-  };
-
-  const handleDisconnect = () => {
-    if (window.confirm('確定要斷開 Google Sheets 連線嗎？系統將改為使用本機儲存。')) {
-      disconnectGoogleSheets();
-    }
-  };
-
-  const handleImport = async () => {
-    if (!window.confirm('確定要將本機資料匯入到 Google Sheets 嗎？這將覆蓋 Google Sheets 上的現有資料。')) {
-      return;
-    }
-    
-    setIsImporting(true);
-    setLocalError(null);
-    setImportSuccess(false);
-    
+  const prepareLogin = async () => {
+    setLocalError('');
     try {
-      await importToGoogleSheets();
-      setImportSuccess(true);
-      setTimeout(() => setImportSuccess(false), 3000);
-    } catch (err: any) {
-      setLocalError(err.message || '匯入失敗');
-    } finally {
-      setIsImporting(false);
+      await loadIdentity();
+      setReady(true);
+    } catch (err) {
+      setLocalError((err as Error).message);
     }
+  };
+
+  const choose = (direction: 'upload' | 'download') => {
+    const message = direction === 'upload'
+      ? '確定以本機六張表完整覆蓋雲端？將先匯出雲端副本。'
+      : '確定以雲端完整覆蓋本機，包含尚未同步的變更？將保留一份還原前快照。';
+    if (window.confirm(message)) void resolve(direction);
   };
 
   const handleExportBackup = () => {
@@ -110,7 +76,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose }) => {
 
     const confirmed = window.confirm(
       `即將還原以下資料：\n${summary}\n\n` +
-      '這會「完全覆蓋」目前系統中的所有資料，且無法復原。\n' +
+      '將覆蓋本機六張表並保留上一份快照。雲端需重新登入核對。\n' +
       '建議先匯出目前資料作為備份。確定要繼續嗎？'
     );
     if (!confirmed) return;
@@ -118,7 +84,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose }) => {
     setIsRestoring(true);
     try {
       await restoreBackup(backup);
-      setBackupMessage(`已還原備份，共 ${countRecords(backup)} 筆資料`);
+      setBackupMessage(`已還原至本機，共 ${countRecords(backup)} 筆資料`);
     } catch (err: any) {
       setBackupError(err?.message || '還原失敗');
     } finally {
@@ -160,86 +126,50 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose }) => {
                 {' '}{pendingSyncKeys.map(key => DATA_LABELS[key]).join('、')}
               </span>
             </p>
-            <Button onClick={handleRetrySync} variant="secondary" size="sm" disabled={isLoading} loading={isLoading}>
+            {linked ? <Button onClick={handleRetrySync} variant="secondary" size="sm" disabled={isLoading} loading={isLoading}>
               重試同步
-            </Button>
+            </Button> : <p className="text-sm text-warning-400">請重新登入並比對後再同步。</p>}
           </div>
         )}
 
         {/* Google Sheets 設定 */}
         <FormGroup title="Google Sheets 連線設定">
-          {!isGoogleSheetsConfigured ? (
-            <>
-              <div className="p-4 rounded-xl bg-info-500/10 border border-info-500/20 mb-4">
-                <h4 className="text-sm font-medium text-info-400 mb-2">📋 設定步驟</h4>
-                <ol className="text-xs text-surface-300 space-y-1 list-decimal list-inside">
-                  <li>建立新的 Google Sheets 試算表</li>
-                  <li>開啟 Extensions → Apps Script</li>
-                  <li>複製 <code className="text-primary-400">google-apps-script/Code.gs</code> 的內容</li>
-                  <li>部署為 Web App (Execute as: Me, Access: Anyone)</li>
-                  <li>將 Web App URL 貼到下方</li>
-                </ol>
-              </div>
-              
-              <Input
-                label="Google Apps Script Web App URL"
-                value={apiUrl}
-                onChange={(e) => setApiUrl(e.target.value)}
-                placeholder="https://script.google.com/macros/s/xxx/exec"
-                hint="從 Google Apps Script 部署後取得的 URL"
-              />
-              
-              {localError && (
-                <div className="p-3 rounded-lg bg-danger-500/10 border border-danger-500/20 text-sm text-danger-400">
-                  {localError}
-                </div>
-              )}
-              
-              <div className="flex gap-3">
-                <Button onClick={handleConnect} variant="primary" disabled={isLoading}>
-                  連接 Google Sheets
-                </Button>
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="p-4 rounded-xl bg-primary-500/10 border border-primary-500/20">
-                <div className="flex items-center gap-2 mb-2">
-                  <span className="w-2 h-2 rounded-full bg-primary-500 animate-pulse"></span>
-                  <span className="text-sm font-medium text-primary-400">已連接 Google Sheets</span>
-                </div>
-                <p className="text-xs text-surface-400 break-all">
-                  {getGoogleSheetsApiUrl()}
-                </p>
-              </div>
-              
-              {(localError || error) && (
-                <div className="p-3 rounded-lg bg-danger-500/10 border border-danger-500/20 text-sm text-danger-400">
-                  {localError || error}
-                </div>
-              )}
-              
-              {importSuccess && (
-                <div className="p-3 rounded-lg bg-primary-500/10 border border-primary-500/20 text-sm text-primary-400">
-                  ✓ 資料已成功匯入到 Google Sheets
-                </div>
-              )}
-              
-              <div className="flex flex-wrap gap-3">
-                <Button 
-                  onClick={handleImport} 
-                  variant="secondary" 
-                  disabled={isImporting || isLoading}
-                  loading={isImporting}
-                >
-                  匯入本機資料到雲端
-                </Button>
-                <Button onClick={handleDisconnect} variant="danger" disabled={isLoading}>
-                  斷開連線
-                </Button>
-              </div>
-            </>
-          )}
+          {(localError || error) && <p role="alert" className="text-sm text-danger-400">{localError || error}</p>}
+          {!linked && !preview && <>
+            <p className="text-sm text-surface-300">限擁有者的 API 執行檔。請依專案設定指南完成 OAuth 設定。登入後先比對資料，關閉分頁後須重新登入。</p>
+            <Input label="Google OAuth 用戶端 ID" autoComplete="off" value={clientId} onChange={e => setClientId(e.target.value)} />
+            <Input label="API 執行檔部署 ID" autoComplete="off" value={deploymentId} onChange={e => setDeploymentId(e.target.value)}
+              hint="請勿輸入用戶端密鑰或舊版網頁應用程式網址。" />
+            {ready
+              ? <Button disabled={isLoading || !clientId || !deploymentId} onClick={() => connect({ clientId: clientId.trim(), deploymentId: deploymentId.trim() })}>登入並比對 Google Sheets</Button>
+              : <Button onClick={prepareLogin}>載入 Google 登入服務</Button>}
+          </>}
+          {preview && <div className="space-y-3">
+            <p className="text-warning-400 text-sm">兩份資料不同，已暫停同步。請先備份再選擇要保留的版本。</p>
+            <table className="w-full text-sm text-left">
+              <thead><tr><th>資料表</th><th>本機</th><th>雲端</th><th>內容</th></tr></thead>
+              <tbody>{DATA_KEYS.map(k => <tr key={k}>
+                <td>{DATA_LABELS[k]}</td><td>{data[k].length} 筆</td><td>{preview.data[k].length} 筆</td>
+                <td>{JSON.stringify(data[k]) === JSON.stringify(preview.data[k]) ? '相同' : <span className="text-warning-400">有差異</span>}</td>
+              </tr>)}</tbody>
+            </table>
+            <div className="flex flex-wrap gap-2">
+              <Button disabled={isLoading} variant="outline" onClick={() => downloadBackup(preview.data, 'pms-cloud')}>匯出雲端副本</Button>
+              <Button disabled={isLoading || !countRecords(data)} onClick={() => choose('upload')}>保留本機並上傳</Button>
+              <Button disabled={isLoading || !countRecords(preview.data)} variant="secondary" onClick={() => choose('download')}>保留雲端並下載</Button>
+            </div>
+          </div>}
+          {linked && <p className="text-sm text-primary-400">{pendingSyncKeys.length ? '已連線，尚有待同步資料' : '已連線，資料已同步'}</p>}
+          <div className="flex flex-wrap gap-2 mt-3">
+            {(linked || preview) && <Button variant="outline" onClick={refreshData} disabled={isLoading}>重新比對</Button>}
+            {(config || localStorage.getItem(LEGACY_URL)) && <Button variant="danger" disabled={isLoading} onClick={() => {
+              if (confirm('保留本機資料並移除連線設定？未同步的資料將留在本機。')) {
+                disconnectGoogleSheets();
+                setClientId('');
+                setDeploymentId('');
+              }
+            }}>移除連線設定</Button>}
+          </div>
         </FormGroup>
 
         {/* 資料備份與還原 */}
@@ -276,6 +206,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose }) => {
             >
               從備份還原
             </Button>
+            {previous && <Button variant="outline" onClick={() => downloadBackup(previous, 'pms-previous')}>下載還原前快照</Button>}
             <input
               ref={fileInputRef}
               type="file"
@@ -285,7 +216,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose }) => {
             />
           </div>
           <p className="text-xs text-surface-500">
-            備份檔為 JSON 格式，包含所有模組的資料，可用於換裝置或定期存檔。還原會覆蓋目前全部資料。
+            JSON 備份含未加密的個資，請妥善保存。僅接受完整六張表，還原前的本機快照僅保留最近一份。
           </p>
         </FormGroup>
 

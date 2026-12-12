@@ -1,148 +1,37 @@
-# Google Sheets 後端設定指南
+# 房東專用 Google Sheets 同步
 
-本指南將引導您設定 Google Sheets 作為物業管理系統的資料儲存後端。
+本機模式可獨立使用。雲端模式透過 Google OAuth 呼叫 Apps Script API 執行檔，僅允許部署者本人操作。舊的公開網頁應用程式網址已停止使用，請維持封存狀態。
 
-## 前置需求
+## 升級前先備份
 
-- Google 帳號
-- 可存取 Google Sheets 和 Google Apps Script
+- 從有編輯過的各台裝置分別匯出 JSON，另在 Drive 複製原試算表。請將副本保存在受保護的位置。
+- 先以新的測試試算表和假資料驗收。新舊版本不要同時開啟或交替編輯。
+- 保留原本的六張工作表。每張表只使用 A 欄，首列為 `data`，第二列開始每列一筆 JSON。請勿插入空白列或公式。有舊版缺欄、重複編號或孤立關聯時，先在副本核對修正。
+- 個資、試算表、備份、OAuth 用戶端密鑰與實際部署資訊均不得提交到儲存庫。請使用獨立且受信任的網站來源，同一來源下的其他網站路徑也可使用瀏覽器儲存空間。
 
-## 設定步驟
+## 設定擁有者帳號
 
-### 1. 建立 Google Sheets 試算表
+1. 建立或選用自己的標準 Google Cloud 專案，啟用 Google Apps Script API 與 Google Sheets API。在 [Apps Script 使用者設定](https://script.google.com/home/usersettings) 確認已允許 Apps Script API 存取。
+2. 在同一個 Cloud 專案設定 OAuth 同意畫面與網頁應用程式用戶端。測試階段只新增自己的 Google 帳號作為測試使用者。授權的 JavaScript 來源請填實際來源，例如本機開發的 `http://localhost:5173`，不含路徑。僅需用戶端 ID，請勿把密鑰放進前端。
+3. 在 Apps Script 建立專案，從「專案設定」把 Google Cloud 專案編號改為上一步的標準專案編號。顯示資訊清單檔，在專案內使用本目錄的 `Code.gs` 和 `appsscript.json`。資訊清單啟用 Sheets v4 進階服務，限定 API 執行檔存取權為 `MYSELF`。
+4. 在「專案設定」的指令碼屬性新增 `OWNER_EMAIL` 和 `SPREADSHEET_ID`。前者填擁有者主要 Google 電子郵件地址，後者填試算表網址中 `/d/` 與 `/edit` 之間的 ID。試算表與指令碼專案皆應限制為本人存取。
+5. 對新試算表可在編輯器執行一次 `initializeSheets_` 並完成授權。它只建立缺少的工作表。六張表名稱為 `tenants`、`properties`、`contracts`、`repairRequests`、`individualAssets`、`potentialTenants`。
+6. 在「部署 → 新增部署作業」選「API 執行檔」，確認只有本人可存取。記下該部署 ID。舊版網頁應用程式 ID、指令碼 ID 與試算表 ID 都不能替代它。
+7. 在網站「系統設定」輸入 OAuth 用戶端 ID 和 API 執行檔部署 ID，按「載入 Google 登入服務」和「登入並比對 Google Sheets」。授權範圍包括 Google 試算表讀寫及辨識帳號的電子郵件地址。存取權杖只存在目前頁面的記憶體，重新載入或授權過期後請重新登入。
 
-1. 前往 [Google Sheets](https://sheets.google.com)
-2. 建立一個新的空白試算表
-3. 將試算表命名為「物業管理系統資料」或您喜歡的名稱
-4. 記下試算表的 URL，格式如下：
-   ```
-   https://docs.google.com/spreadsheets/d/YOUR_SPREADSHEET_ID/edit
-   ```
+## 第一次連線與衝突處理
 
-### 2. 設定 Google Apps Script
+- 兩邊相同時會啟用同步。資料不同時會先暫停，列出每張表筆數。即使筆數相同也可能內容不同，請先各自匯出比較。兩邊都有獨有紀錄時，請在離線副本整合後再還原。
+- 「保留本機並上傳」會用本機完整替換六張表。覆蓋既有資料前會觸發下載雲端副本。請先確認自行備份成功，瀏覽器可能攔截下載。
+- 「保留雲端並下載」會替換本機資料，含待同步變更。系統會保留最近一次還原前快照。全空白資料不能在比對畫面覆蓋非空白的另一側。
+- 連線期間每次編輯先存本機，停止編輯約 0.8 秒後同步。後端在鎖內核對版本，驗證所有列後以單次批次更新寫入，再回讀比對。其他裝置先寫入時會停止覆蓋。鎖無法阻止手動編輯試算表，請避免同時直接修改。
+- 若同步失敗，先匯出本機副本。網路恢復後按「重試同步」。版本衝突時按「重新比對」。失去授權時重新登入。移除連線設定會保留本機資料。
 
-1. 在試算表中，點擊選單 **Extensions** → **Apps Script**
-2. 這將開啟 Apps Script 編輯器
-3. 刪除預設的程式碼
-4. 複製 `Code.gs` 檔案的全部內容，貼到編輯器中
-5. 點擊儲存（Ctrl+S 或 Cmd+S）
-6. 將專案命名為「物業管理 API」
+## 驗收
 
-### 3. 初始化工作表
+1. 空白試算表與非空白本機首次連接，確認原紀錄仍在，下載空白表的選項不可用。
+2. 上傳假資料後重新登入，比對六張表及收款明細。用另一裝置先修改，確認舊版本被拒絕。
+3. 測試未登入與其他帳號，兩者都不得讀取或寫入。請勿透過放寬部署權限排除錯誤。
+4. 模擬離線編輯後重新整理，確認本機變更及待同步提示仍在。
 
-1. 在 Apps Script 編輯器中，找到下拉選單（顯示「doGet」或函數名稱）
-2. 選擇 `initializeSheets` 函數
-3. 點擊「執行」按鈕
-4. 首次執行時，會要求授權：
-   - 點擊「審查權限」
-   - 選擇您的 Google 帳號
-   - 點擊「進階」→「前往 物業管理 API（不安全）」
-   - 點擊「允許」
-5. 執行完成後，返回試算表確認已建立以下工作表：
-   - tenants
-   - properties
-   - contracts
-   - repairRequests
-   - individualAssets
-   - potentialTenants
-
-### 4. 部署為 Web App
-
-1. 在 Apps Script 編輯器中，點擊「部署」→「新增部署作業」
-2. 點擊齒輪圖示，選擇「網頁應用程式」
-3. 設定以下選項：
-   - **說明**：物業管理 API v1
-   - **執行身分**：我（您的電子郵件）
-   - **具有存取權的使用者**：所有人
-4. 點擊「部署」
-5. 複製顯示的 **Web App URL**，格式如下：
-   ```
-   https://script.google.com/macros/s/YOUR_SCRIPT_ID/exec
-   
-   ```
-
-### 5. 在應用程式中設定
-
-1. 開啟物業管理系統網頁應用程式
-2. 點擊右上角的「設定」按鈕（齒輪圖示）
-3. 在設定彈窗中，將 Web App URL 貼入輸入框
-4. 點擊「連接 Google Sheets」
-5. 系統將自動重新載入並連接到 Google Sheets
-
-### 6. 匯入現有資料（可選）
-
-如果您之前已在本機儲存（localStorage）中有資料：
-
-1. 確認已成功連接 Google Sheets
-2. 在設定彈窗中，點擊「匯入本機資料到雲端」
-3. 確認匯入操作
-4. 等待匯入完成
-
-## 注意事項
-
-### 安全性
-
-- Web App 設定為「所有人」可存取，但只有知道 URL 的人才能使用
-- 請勿公開分享您的 Web App URL
-- 如需更高安全性，可考慮限制為「僅限我自己」並透過 API Key 驗證
-
-### 使用限制
-
-- Google Apps Script 有每日執行時間限制（一般帳號約 6 分鐘/天）
-- 建議不要過於頻繁地操作，以免觸發限制
-- 資料會即時同步，無需手動儲存
-
-### 更新部署
-
-當您需要更新 Apps Script 程式碼時：
-
-1. 修改程式碼後儲存
-2. 點擊「部署」→「管理部署作業」
-3. 點擊編輯圖示（鉛筆）
-4. 版本選擇「新版本」
-5. 點擊「部署」
-
-## 故障排除
-
-### 連接失敗
-
-1. 確認 URL 是否正確複製（應以 `/exec` 結尾）
-2. 確認 Web App 已正確部署
-3. 檢查瀏覽器主控台是否有 CORS 錯誤
-4. 嘗試重新部署 Web App
-
-### 資料未顯示
-
-1. 確認工作表名稱正確
-2. 在 Apps Script 中執行 `testGetAllData` 函數測試
-3. 檢查試算表中是否有資料
-
-### 權限錯誤
-
-1. 確認 Google 帳號已登入
-2. 重新執行 Apps Script 授權流程
-3. 確認「具有存取權的使用者」設定為「所有人」
-
-### 試算表服務錯誤 / 同步失敗
-
-若出現「試算表服務無法正常運作」或「試算表服務錯誤」：
-
-1. **試算表 ID**：程式預設使用「目前開啟的試算表」ID。若您是從 Apps Script 編輯器直接部署（未從試算表內開啟），需手動設定：
-   - Apps Script 編輯器 → 專案設定（左側齒輪）→ 指令碼內容 → 新增屬性 `SPREADSHEET_ID`，值為試算表 URL 中的 ID（`/d/` 與 `/edit` 之間）。
-2. **從試算表開啟 Apps Script**：在試算表選單 **Extensions** → **Apps Script** 開啟專案，再部署。這樣 `SpreadsheetApp.getActiveSpreadsheet().getId()` 會正確取得該試算表 ID。
-3. **單筆資料過大**：試算表單一儲存格上限約 50,000 字元。若某筆合約（含年繳收款記錄、多筆 paymentRecords）JSON 過長，會無法寫入。可精簡該筆資料或改用「本機儲存」。
-
-### 列超出邊界
-
-若出現「那些列超出邊界」：
-
-1. 先執行 `initializeSheets` 確保所有工作表存在。
-2. 若仍失敗，在 Apps Script 中重新部署一次（部署 → 管理部署 → 新版本）。
-
-## 支援
-
-如有問題，請檢查：
-1. Google Apps Script 執行記錄（Views → Executions）
-2. 瀏覽器開發者工具的主控台
-3. 網路請求的回應內容
-
+參考 [Google API 執行檔設定](https://developers.google.com/apps-script/api/how-tos/execute)、[執行端點與部署 ID](https://developers.google.com/apps-script/api/reference/rest/v1/scripts/run) 及 [Sheets 批次更新](https://developers.google.com/workspace/sheets/api/reference/rest/v4/spreadsheets/batchUpdate)。

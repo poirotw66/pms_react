@@ -1,7 +1,8 @@
+import { getWarrantyStatus, warrantyEnd } from '../lib/warranty.ts';
 import React, { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { IndividualAsset } from '../types.ts';
-import { useIndividualAssets, useProperties } from '../contexts/DataContext.tsx';
+import { useIndividualAssets, useProperties, useRepairRequests } from '../contexts/DataContext.tsx';
 import { Modal } from './common/Modal.tsx';
 import { Input, Button, Select, FormGroup, Card } from './common/FormControls.tsx';
 import { PlusIcon, EditIcon, DeleteIcon, ViewIcon, DEFAULT_INDIVIDUAL_ASSET, ArchiveBoxIcon } from '../constants.tsx';
@@ -9,9 +10,10 @@ import { PlusIcon, EditIcon, DeleteIcon, ViewIcon, DEFAULT_INDIVIDUAL_ASSET, Arc
 const PropertyAssetManagement: React.FC = () => {
   const [assets, setAssets] = useIndividualAssets();
   const [properties] = useProperties();
+  const [requests] = useRepairRequests();
   const [searchParams, setSearchParams] = useSearchParams();
   const [searchTerm, setSearchTerm] = useState('');
-  const [propertyFilter, setPropertyFilter] = useState<string>('');
+  const [propertyFilter, setPropertyFilter] = useState<string>(searchParams.get('property') ?? '');
   
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isViewModalOpen, setIsViewModalOpen] = useState(false);
@@ -42,7 +44,7 @@ const PropertyAssetManagement: React.FC = () => {
       setCurrentAsset(asset);
       setEditingId(asset.id);
     } else {
-      setCurrentAsset(DEFAULT_INDIVIDUAL_ASSET);
+      setCurrentAsset({ ...DEFAULT_INDIVIDUAL_ASSET, propertyId: propertyFilter });
       setEditingId(null);
     }
     setIsModalOpen(true);
@@ -75,33 +77,22 @@ const PropertyAssetManagement: React.FC = () => {
       alert("請選擇關聯物件並填寫資產名稱。");
       return;
     }
+    if (editingId && requests.some(r => r.assetId === editingId && r.propertyId !== currentAsset.propertyId)) {
+      return alert('此設備已有報修紀錄，無法直接更換物件。');
+    }
     if (editingId) {
-      setAssets(assets.map(a => a.id === editingId ? { ...currentAsset, id: editingId } : a));
+      if (!setAssets(assets.map(a => a.id === editingId ? { ...currentAsset, id: editingId } : a))) return;
     } else {
-      setAssets([...assets, { ...currentAsset, id: crypto.randomUUID() }]);
+      if (!setAssets([...assets, { ...currentAsset, id: crypto.randomUUID() }])) return;
     }
     closeModal();
   };
 
   const handleDelete = (id: string) => {
+    if (requests.some(r => r.assetId === id)) return alert('此設備仍有報修紀錄，請保留設備資料。');
     if (window.confirm('確定要刪除此資產記錄嗎？')) {
       setAssets(assets.filter(a => a.id !== id));
     }
-  };
-
-  // Check warranty status
-  const getWarrantyStatus = (warrantyPeriod: string) => {
-    if (!warrantyPeriod) return null;
-    // Try to parse as date
-    const warrantyDate = new Date(warrantyPeriod);
-    if (!isNaN(warrantyDate.getTime())) {
-      const today = new Date();
-      if (warrantyDate < today) return 'expired';
-      const daysLeft = Math.ceil((warrantyDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-      if (daysLeft <= 30) return 'expiring';
-      return 'active';
-    }
-    return 'active'; // If not a date, assume active
   };
 
   // Filter assets
@@ -147,6 +138,7 @@ const PropertyAssetManagement: React.FC = () => {
         </Button>
       </div>
 
+      <p className="mb-4 text-sm text-surface-300">共 {filteredAssets.length} 件 · 購入合計 ${filteredAssets.reduce((sum, asset) => sum + asset.purchasePrice, 0).toLocaleString()}</p>
       {/* Table Card */}
       <Card padding="none" className="overflow-hidden">
         <div className="overflow-x-auto">
@@ -176,7 +168,7 @@ const PropertyAssetManagement: React.FC = () => {
                 </tr>
               ) : (
                 filteredAssets.map((asset, index) => {
-                  const warrantyStatus = getWarrantyStatus(asset.warrantyPeriod);
+                  const warrantyStatus = getWarrantyStatus(asset);
                   return (
                     <tr 
                       key={asset.id} 
@@ -207,7 +199,8 @@ const PropertyAssetManagement: React.FC = () => {
                         {warrantyStatus === 'expired' && <span className="badge badge-danger">已過期</span>}
                         {warrantyStatus === 'expiring' && <span className="badge badge-warning">即將到期</span>}
                         {warrantyStatus === 'active' && <span className="badge badge-success">保固中</span>}
-                        {!warrantyStatus && <span className="text-surface-500 text-sm">-</span>}
+                        {warrantyStatus === 'unknown' && <span className="badge badge-warning">待確認</span>}
+                        {warrantyStatus === 'none' && <span className="text-surface-500 text-sm">-</span>}
                       </td>
                       <td className="px-6 py-4">
                         <div className="flex items-center justify-end gap-2">
@@ -277,7 +270,7 @@ const PropertyAssetManagement: React.FC = () => {
               />
               <Input 
                 label="購買價格 (NT$)" 
-                name="purchasePrice" 
+                name="purchasePrice" min="0"
                 type="number" 
                 step="0.01" 
                 value={currentAsset.purchasePrice} 
@@ -294,6 +287,7 @@ const PropertyAssetManagement: React.FC = () => {
               />
             </FormGroup>
 
+            <Input label="設備序號（選填）" name="serialNumber" value={currentAsset.serialNumber ?? ''} onChange={handleInputChange} />
             <FormGroup title="保固資訊">
               <Input 
                 label="保固期間" 
@@ -301,7 +295,7 @@ const PropertyAssetManagement: React.FC = () => {
                 value={currentAsset.warrantyPeriod} 
                 onChange={handleInputChange} 
                 placeholder="例：2025-12-31 或 3年"
-                hint="可輸入日期或期間描述"
+                hint={warrantyEnd(currentAsset) ? `到期日 ${warrantyEnd(currentAsset)}` : '請填到期日或期間，例如 3年、6個月。無法判讀會標為待確認。'}
               />
             </FormGroup>
             
@@ -348,10 +342,17 @@ const PropertyAssetManagement: React.FC = () => {
               </div>
               <div className="p-4 rounded-xl bg-surface-800/50 border border-white/5">
                 <p className="text-xs text-surface-500 mb-1">保固期間</p>
-                <p className="text-sm font-medium text-white">{currentAsset.warrantyPeriod || '-'}</p>
+                <p className="text-sm font-medium text-white">{warrantyEnd(currentAsset) || currentAsset.warrantyPeriod || '-'}</p>
               </div>
             </div>
             
+            <div className="space-y-2 text-sm text-surface-300">
+              <p>設備序號 · {currentAsset.serialNumber || '未登錄'}</p>
+              <h4 className="text-primary-400">設備報修履歷</h4>
+              {!requests.some(r => r.assetId === currentAsset.id) && <p>尚無報修紀錄</p>}
+              {requests.filter(r => r.assetId === currentAsset.id).map(r =>
+                <p key={r.id}>{r.requestDate} · {r.description} · {r.status} · {r.resolutionDetails?.vendor || '未指定廠商'}</p>)}
+            </div>
             <div className="flex justify-end gap-3 pt-4 border-t border-white/5">
               <Button variant="ghost" onClick={closeModal}>關閉</Button>
               <Button variant="primary" onClick={() => { closeModal(); openModal(currentAsset); }}>

@@ -1,486 +1,258 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
 import { Tenant, Property, Contract, TenantRepairRequest, IndividualAsset, PotentialTenant } from '../types.ts';
-import * as googleSheets from '../services/googleSheets.ts';
-import {
-  BackupData,
-  DataKey,
-  DATA_KEYS,
-  DATA_LABELS,
-  STORAGE_KEYS,
-  downloadBackup,
-  emptyBackupData,
-} from '../services/backup.ts';
+import { BackupData, DataKey, DATA_KEYS, STORAGE_KEYS, countRecords, downloadBackup, readAllFromLocalStorage } from '../services/backup.ts';
+import { authorize, LoginExpired, Snapshot } from '../services/googleSheets.ts';
+import { LEGACY_URL, pendingKeys, recoverLocal, replaceLocal, setPending } from '../services/storage.ts';
+import { validateData } from '../services/validate.ts';
 import { convertAssetInventory } from '../constants.tsx';
 
-// 資料狀態類型
-type DataState = BackupData;
+type Setter<K extends DataKey> = (update: React.SetStateAction<BackupData[K]>) => boolean;
+type Setters = { [K in DataKey as `set${Capitalize<K>}`]: Setter<K> };
+type Session = Awaited<ReturnType<typeof authorize>>;
+interface Connection {
+  clientId: string;
+  deploymentId: string;
+}
 
-// Context 類型
-interface DataContextType {
-  // 資料
-  data: DataState;
-
-  // 載入狀態
+interface DataContextType extends Setters {
+  data: BackupData;
   isLoading: boolean;
   error: string | null;
-
-  // 儲存模式
   storageMode: 'localStorage' | 'googleSheets';
-  isGoogleSheetsConfigured: boolean;
-
-  // 尚未成功同步到 Google Sheets 的資料表（僅雲端模式會有值）
   pendingSyncKeys: DataKey[];
-
-  // 操作函數
-  setTenants: (tenants: Tenant[] | ((prev: Tenant[]) => Tenant[])) => Promise<void>;
-  setProperties: (properties: Property[] | ((prev: Property[]) => Property[])) => Promise<void>;
-  setContracts: (contracts: Contract[] | ((prev: Contract[]) => Contract[])) => Promise<void>;
-  setRepairRequests: (requests: TenantRepairRequest[] | ((prev: TenantRepairRequest[]) => TenantRepairRequest[])) => Promise<void>;
-  setIndividualAssets: (assets: IndividualAsset[] | ((prev: IndividualAsset[]) => IndividualAsset[])) => Promise<void>;
-  setPotentialTenants: (tenants: PotentialTenant[] | ((prev: PotentialTenant[]) => PotentialTenant[])) => Promise<void>;
-
-  // 配置函數
-  configureGoogleSheets: (apiUrl: string) => void;
+  config: Connection | null;
+  preview: Snapshot | null;
+  connect: (config: Connection) => Promise<void>;
+  resolve: (direction: 'upload' | 'download') => Promise<void>;
   disconnectGoogleSheets: () => void;
-  importToGoogleSheets: () => Promise<void>;
   refreshData: () => Promise<void>;
   retrySync: () => Promise<void>;
-
-  // 備份 / 還原
   exportBackup: () => void;
   restoreBackup: (backup: BackupData) => Promise<void>;
 }
 
 const DataContext = createContext<DataContextType | undefined>(undefined);
+const CONFIG = 'pms.cloud';
+const conflict = '其他分頁已修改資料，請重新載入再編輯。';
 
-// localStorage key 沿用 services/backup.ts 的定義，確保與舊版資料相容
-const localStorageKeys = STORAGE_KEYS;
-
-/** 連續編輯時，停止操作多久才送出雲端同步 */
-const SYNC_DEBOUNCE_MS = 800;
-
-/**
- * 將舊格式的 assetInventory（以 "."、","、"、" 分隔的字串）轉成新的陣列格式。
- * 舊資料一律走這個函式，確保升級後仍讀得到。
- */
-function normalizeProperties(properties: Property[]): Property[] {
-  return (properties || []).map(property => {
-    if (property.assetInventory && property.assetInventory.length > 0) {
-      // Check if conversion is needed (contains items with separators like ".")
-      const needsConversion = property.assetInventory.some((item: string) =>
-        typeof item === 'string' && (item.includes('.') || item.includes(',') || item.includes('、'))
-      );
-
-      if (needsConversion) {
-        const converted = convertAssetInventory(property.assetInventory);
-        return { ...property, assetInventory: converted };
-      }
-    }
-    return property;
-  });
+function normalize(data: BackupData) {
+  return { ...data, properties: data.properties.map(p => {
+    const inventory = Array.isArray(p.assetInventory) ? p.assetInventory : p.assetInventory ? [p.assetInventory] : [];
+    return !Array.isArray(p.assetInventory) || inventory.some(item => /[.,、]/.test(item))
+      ? { ...p, assetInventory: convertAssetInventory(inventory) } : p;
+  }) };
 }
 
-/**
- * 寫入 localStorage，回傳錯誤訊息（成功時為 null）。
- * 儲存空間滿了或瀏覽器停用儲存時不能讓例外往上炸掉整個畫面。
- */
-function writeLocal(key: DataKey, value: unknown[]): string | null {
-  try {
-    localStorage.setItem(localStorageKeys[key], JSON.stringify(value));
-    return null;
-  } catch (err: any) {
-    console.error(`寫入本機儲存失敗 (${key}):`, err);
-    const isQuotaError =
-      err?.name === 'QuotaExceededError' ||
-      err?.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
-      err?.code === 22;
-
-    return isQuotaError
-      ? `本機儲存空間已滿，「${DATA_LABELS[key]}」的變更未能存檔。請先到「系統設定」匯出備份，再清理不需要的資料。`
-      : `本機儲存寫入失敗（${DATA_LABELS[key]}）：${err?.message || '未知錯誤'}`;
-  }
-}
-
-function loadFromLocalStorage(): DataState {
-  const loadItem = <T,>(key: DataKey): T[] => {
-    try {
-      const item = localStorage.getItem(localStorageKeys[key]);
-      if (!item) return [];
-      const parsed = JSON.parse(item);
-      return Array.isArray(parsed) ? parsed : [];
-    } catch {
-      return [];
-    }
-  };
-
-  const properties = loadItem<Property>('properties');
-  const convertedProperties = normalizeProperties(properties);
-
-  // Save converted properties back if conversion happened
-  if (convertedProperties.length > 0 && JSON.stringify(properties) !== JSON.stringify(convertedProperties)) {
-    writeLocal('properties', convertedProperties);
-  }
-
-  return {
-    tenants: loadItem<Tenant>('tenants'),
-    properties: convertedProperties,
-    contracts: loadItem<Contract>('contracts'),
-    repairRequests: loadItem<TenantRepairRequest>('repairRequests'),
-    individualAssets: loadItem<IndividualAsset>('individualAssets'),
-    potentialTenants: loadItem<PotentialTenant>('potentialTenants'),
-  };
-}
-
-// Provider 元件
 export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
-  const [data, setData] = useState<DataState>(() => loadFromLocalStorage());
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [pendingSyncKeys, setPendingSyncKeys] = useState<DataKey[]>([]);
-  const [storageMode] = useState<'localStorage' | 'googleSheets'>(
-    googleSheets.isGoogleSheetsConfigured() ? 'googleSheets' : 'localStorage'
-  );
+  const [data, setData] = useState(() => normalize(recoverLocal()));
+  const current = useRef(data);
+  const [config, setConfig] = useState<Connection | null>(() => JSON.parse(localStorage.getItem(CONFIG) ?? 'null'));
+  const [error, setError] = useState<string | null>(() => localStorage.getItem(LEGACY_URL)
+    ? '舊版公開連線已停用。目前只使用本機副本，請從系統設定匯出備份並核對資料。' : null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [pendingSyncKeys, setPendingKeys] = useState<DataKey[]>(pendingKeys);
+  const [preview, setPreview] = useState<Snapshot | null>(null);
+  const session = useRef<Session | null>(null);
+  const revision = useRef('');
+  const [linked, setLinked] = useState(false);
+  const [isLoading, setLoading] = useState(false);
+  const busy = useRef(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [paused, setPaused] = useState(false);
+  const storageMode = linked ? 'googleSheets' : 'localStorage';
 
-  // dataRef 與 state 同步更新，讓 updateData 能在同一個 tick 內連續呼叫時
-  // 仍讀得到最新資料，同時避免把副作用寫在 setState 的 updater 裡。
-  const dataRef = useRef<DataState>(data);
-  const pendingRef = useRef<Set<DataKey>>(new Set());
+  function mark(keys: DataKey[]) {
+    setPending(keys);
+    setPendingKeys(keys);
+  }
 
-  // 同步排程：每個資料表各自防抖，並把請求串成單一佇列。
-  // Google Sheets 的同步是「整張表覆寫」，若讓多個請求並行，
-  // 回應順序無法保證，先送的舊資料可能在後送的新資料之後才寫入而蓋掉它。
-  const syncTimersRef = useRef<Map<DataKey, ReturnType<typeof setTimeout>>>(new Map());
-  const syncQueueRef = useRef<Map<DataKey, Promise<void>>>(new Map());
-  const latestPayloadRef = useRef<Map<DataKey, any[]>>(new Map());
+  function checkCurrent() {
+    if (JSON.stringify(normalize(readAllFromLocalStorage())) !== JSON.stringify(current.current)) {
+      throw new Error(conflict);
+    }
+  }
 
-  const applyData = useCallback((next: DataState) => {
-    dataRef.current = next;
+  function apply(next: BackupData) {
+    current.current = next;
     setData(next);
-  }, []);
+  }
 
-  const commitPending = useCallback(() => {
-    setPendingSyncKeys(Array.from(pendingRef.current));
-  }, []);
-
-  // 從 Google Sheets 載入資料
-  const loadFromGoogleSheets = useCallback(async () => {
-    setIsLoading(true);
-    setError(null);
-
-    try {
-      const sheetsData = await googleSheets.getAllData<any>();
-
-      const nextState: DataState = {
-        tenants: sheetsData.tenants || [],
-        properties: normalizeProperties(sheetsData.properties || []),
-        contracts: sheetsData.contracts || [],
-        repairRequests: sheetsData.repairRequests || [],
-        individualAssets: sheetsData.individualAssets || [],
-        potentialTenants: sheetsData.potentialTenants || [],
-      };
-
-      applyData(nextState);
-
-      // 更新本機快取：雲端載入失敗或離線時，這份副本就是後備資料
-      DATA_KEYS.forEach(key => writeLocal(key, nextState[key]));
-
-      // 雲端資料已成為最新狀態，先前未同步的標記不再適用
-      pendingRef.current.clear();
-      commitPending();
-    } catch (err: any) {
-      setError(err.message || '載入資料失敗');
-      console.error('載入 Google Sheets 資料失敗:', err);
-      // 如果失敗，回退到 localStorage 的離線副本
-      applyData(loadFromLocalStorage());
-    } finally {
-      setIsLoading(false);
-    }
-  }, [applyData, commitPending]);
-
-  // 初始載入
-  useEffect(() => {
-    if (storageMode === 'googleSheets') {
-      loadFromGoogleSheets();
-    }
-  }, [storageMode, loadFromGoogleSheets]);
-
-  /**
-   * 同步單一資料表到 Google Sheets。
-   * 這個函式不會 reject —— 失敗時改為標記待同步並顯示訊息，
-   * 因為資料在此之前已經寫進 localStorage，不會遺失。
-   */
-  const syncKeyToSheets = useCallback(async (key: DataKey, records: any[]) => {
-    try {
-      await googleSheets.syncSheet(key as googleSheets.SheetName, records);
-      pendingRef.current.delete(key);
-      commitPending();
-      if (pendingRef.current.size === 0) {
-        setError(null);
-      }
-    } catch (err: any) {
-      console.error(`同步 ${key} 到 Google Sheets 失敗:`, err);
-      pendingRef.current.add(key);
-      commitPending();
-      setError(
-        `「${DATA_LABELS[key]}」尚未同步到 Google Sheets，變更已暫存在本機瀏覽器。` +
-        `請檢查網路或設定後按「重試同步」。原因：${err?.message || '未知錯誤'}`
-      );
-    }
-  }, [commitPending]);
-
-  /**
-   * 把某個資料表排入同步佇列。
-   *
-   * 連續編輯只會在停止操作 SYNC_DEBOUNCE_MS 後送出一次，
-   * 且同一個資料表的請求會串接執行，不會有兩個覆寫同時在路上。
-   */
-  const scheduleSync = useCallback((key: DataKey, records: any[]) => {
-    latestPayloadRef.current.set(key, records);
-
-    const existingTimer = syncTimersRef.current.get(key);
-    if (existingTimer) clearTimeout(existingTimer);
-
-    syncTimersRef.current.set(key, setTimeout(() => {
-      syncTimersRef.current.delete(key);
-
-      const previous = syncQueueRef.current.get(key) || Promise.resolve();
-      const next = previous.then(() => {
-        // 送出時一律取最新的內容，中途累積的變更不需要各送一次
-        const payload = latestPayloadRef.current.get(key) || [];
-        return syncKeyToSheets(key, payload);
-      });
-
-      syncQueueRef.current.set(key, next);
-    }, SYNC_DEBOUNCE_MS));
-  }, [syncKeyToSheets]);
-
-  /** 立即送出所有還在防抖等待中的同步 */
-  const flushPendingSyncs = useCallback(() => {
-    const keys = Array.from(syncTimersRef.current.keys());
-    keys.forEach(key => {
-      const timer = syncTimersRef.current.get(key);
-      if (timer) clearTimeout(timer);
-      syncTimersRef.current.delete(key);
-
-      const previous = syncQueueRef.current.get(key) || Promise.resolve();
-      const next = previous.then(() => syncKeyToSheets(key, latestPayloadRef.current.get(key) || []));
-      syncQueueRef.current.set(key, next);
-    });
-    return Promise.all(Array.from(syncQueueRef.current.values()));
-  }, [syncKeyToSheets]);
-
-  // 卸載時清掉待送的計時器，避免對已卸載的元件寫入狀態
-  useEffect(() => {
-    const timers = syncTimersRef.current;
-    return () => {
-      timers.forEach(timer => clearTimeout(timer));
-      timers.clear();
-    };
-  }, []);
-
-  // 通用的資料更新函數
-  const updateData = useCallback(async <K extends DataKey>(
-    key: K,
-    updater: DataState[K] | ((prev: DataState[K]) => DataState[K])
-  ) => {
-    const prevValue = dataRef.current[key];
-    const newValue = typeof updater === 'function'
-      ? (updater as (prev: DataState[K]) => DataState[K])(prevValue)
-      : updater;
-
-    applyData({ ...dataRef.current, [key]: newValue });
-
-    // 兩種模式都先寫本機：雲端模式下這份就是同步失敗時的救援副本
-    const localError = writeLocal(key, newValue as unknown[]);
-    if (localError) {
-      setError(localError);
-    }
-
-    if (storageMode === 'googleSheets') {
-      // 不阻塞 UI，同步結果透過 pendingSyncKeys / error 呈現
-      scheduleSync(key, newValue as any[]);
-    }
-  }, [storageMode, applyData, scheduleSync]);
-
-  // 各資料類型的 setter
-  const setTenants = useCallback(
-    (tenants: Tenant[] | ((prev: Tenant[]) => Tenant[])) => updateData('tenants', tenants),
-    [updateData]
-  );
-
-  const setProperties = useCallback(
-    (properties: Property[] | ((prev: Property[]) => Property[])) => updateData('properties', properties),
-    [updateData]
-  );
-
-  const setContracts = useCallback(
-    (contracts: Contract[] | ((prev: Contract[]) => Contract[])) => updateData('contracts', contracts),
-    [updateData]
-  );
-
-  const setRepairRequests = useCallback(
-    (requests: TenantRepairRequest[] | ((prev: TenantRepairRequest[]) => TenantRepairRequest[])) =>
-      updateData('repairRequests', requests),
-    [updateData]
-  );
-
-  const setIndividualAssets = useCallback(
-    (assets: IndividualAsset[] | ((prev: IndividualAsset[]) => IndividualAsset[])) =>
-      updateData('individualAssets', assets),
-    [updateData]
-  );
-
-  const setPotentialTenants = useCallback(
-    (tenants: PotentialTenant[] | ((prev: PotentialTenant[]) => PotentialTenant[])) =>
-      updateData('potentialTenants', tenants),
-    [updateData]
-  );
-
-  // 配置 Google Sheets
-  const configureGoogleSheets = useCallback((apiUrl: string) => {
-    googleSheets.setGoogleSheetsApiUrl(apiUrl);
-  }, []);
-
-  // 斷開 Google Sheets
-  const disconnectGoogleSheets = useCallback(() => {
-    googleSheets.clearGoogleSheetsApiUrl();
-  }, []);
-
-  // 匯入到 Google Sheets
-  const importToGoogleSheets = useCallback(async () => {
-    setIsLoading(true);
-    setError(null);
-
-    try {
-      await googleSheets.importFromLocalStorage();
-      await loadFromGoogleSheets();
-    } catch (err: any) {
-      setError(err.message || '匯入失敗');
-      throw err;
-    } finally {
-      setIsLoading(false);
-    }
-  }, [loadFromGoogleSheets]);
-
-  // 重新載入資料
-  const refreshData = useCallback(async () => {
-    if (storageMode === 'googleSheets') {
-      // 先把還在防抖等待中的變更送出去，否則會被雲端資料覆蓋
-      await flushPendingSyncs();
-
-      if (pendingRef.current.size > 0) {
-        const names = Array.from(pendingRef.current).map(key => DATA_LABELS[key]).join('、');
-        const confirmed = window.confirm(
-          `以下資料尚未同步到 Google Sheets：${names}。\n\n` +
-          '重新載入會以雲端資料覆蓋這些本機變更，確定要繼續嗎？\n' +
-          '（若要保留本機變更，請先取消並按「重試同步」）'
-        );
-        if (!confirmed) return;
-      }
-      await loadFromGoogleSheets();
-    } else {
-      applyData(loadFromLocalStorage());
-    }
-  }, [storageMode, loadFromGoogleSheets, applyData, flushPendingSyncs]);
-
-  // 重試尚未同步成功的資料表
-  const retrySync = useCallback(async () => {
-    if (storageMode !== 'googleSheets') return;
-
-    // 還在等待防抖的變更一併送出
-    await flushPendingSyncs();
-
-    const keys = Array.from(pendingRef.current);
-    if (keys.length === 0) return;
-
-    setIsLoading(true);
-    try {
-      for (const key of keys) {
-        await syncKeyToSheets(key, dataRef.current[key] as any[]);
-      }
-    } finally {
-      setIsLoading(false);
-    }
-  }, [storageMode, syncKeyToSheets, flushPendingSyncs]);
-
-  // 匯出備份檔
-  const exportBackup = useCallback(() => {
-    downloadBackup(dataRef.current);
-  }, []);
-
-  // 還原備份檔（覆蓋目前所有資料）
-  const restoreBackup = useCallback(async (backup: BackupData) => {
-    // 取消還在等待中的同步：它們帶的是還原前的資料，
-    // 若在 bulkSync 之後才送出會把還原結果蓋掉
-    syncTimersRef.current.forEach(timer => clearTimeout(timer));
-    syncTimersRef.current.clear();
-    latestPayloadRef.current.clear();
-
-    const nextState: DataState = {
-      ...emptyBackupData(),
-      ...backup,
-      properties: normalizeProperties(backup.properties || []),
-    };
-
-    applyData(nextState);
-
-    const writeErrors = DATA_KEYS
-      .map(key => writeLocal(key, nextState[key]))
-      .filter((msg): msg is string => msg !== null);
-
-    if (writeErrors.length > 0) {
-      setError(writeErrors[0]);
-      throw new Error(writeErrors[0]);
-    }
-
-    setError(null);
-
-    if (storageMode === 'googleSheets') {
-      setIsLoading(true);
+  function setter<K extends DataKey>(key: K): Setter<K> {
+    return update => {
       try {
-        await googleSheets.bulkSync(nextState as unknown as Record<googleSheets.SheetName, any[]>);
-        pendingRef.current.clear();
-        commitPending();
-      } catch (err: any) {
-        DATA_KEYS.forEach(key => pendingRef.current.add(key));
-        commitPending();
-        const message =
-          `備份已還原到本機，但同步到 Google Sheets 失敗，請按「重試同步」。原因：${err?.message || '未知錯誤'}`;
-        setError(message);
-        throw new Error(message);
-      } finally {
-        setIsLoading(false);
+        checkCurrent();
+        const value = typeof update === 'function' ? update(current.current[key]) : update;
+        const previous = config ? pendingKeys() : null;
+        const addPending = previous && !previous.includes(key);
+        if (addPending) mark([...previous, key]);
+        try {
+          localStorage.setItem(STORAGE_KEYS[key], JSON.stringify(value));
+        } catch (error) {
+          if (addPending) mark(previous);
+          throw error;
+        }
+        apply({ ...current.current, [key]: value });
+        setSaveError(null);
+        return true;
+      } catch (err) {
+        const message = err instanceof Error && err.message === conflict ? conflict : '本機儲存失敗，變更未存檔。請檢查瀏覽器儲存空間。';
+        setSaveError(message);
+        window.alert(message);
+        return false;
       }
-    }
-  }, [storageMode, applyData, commitPending]);
+    };
+  }
 
-  const contextValue: DataContextType = {
-    data,
-    isLoading,
-    error,
-    storageMode,
-    isGoogleSheetsConfigured: googleSheets.isGoogleSheetsConfigured(),
-    pendingSyncKeys,
-    setTenants,
-    setProperties,
-    setContracts,
-    setRepairRequests,
-    setIndividualAssets,
-    setPotentialTenants,
-    configureGoogleSheets,
-    disconnectGoogleSheets,
-    importToGoogleSheets,
-    refreshData,
-    retrySync,
-    exportBackup,
-    restoreBackup,
+  async function operation(work: () => Promise<void>) {
+    if (busy.current) return;
+    clearTimeout(timer.current);
+    busy.current = true;
+    setLoading(true);
+    try {
+      checkCurrent();
+      await work();
+      setError(null);
+      setPaused(false);
+    } catch (err) {
+      setPaused(true);
+      if (err instanceof LoginExpired) {
+        session.current = null;
+        revision.current = '';
+        setLinked(false);
+        setPreview(null);
+      }
+      setError(err instanceof Error ? err.message : '同步失敗，請重新登入或比對雲端資料。');
+    } finally {
+      busy.current = false;
+      setLoading(false);
+    }
+  }
+
+  function accept(snapshot: Snapshot) {
+    revision.current = snapshot.revision;
+    setPreview(null);
+    setLinked(true);
+    localStorage.removeItem(LEGACY_URL);
+  }
+
+  function compare(snapshot: Snapshot) {
+    checkCurrent();
+    let identical = false;
+    try {
+      identical = JSON.stringify(snapshot.data) === JSON.stringify(validateData(current.current));
+    } catch {
+      // An invalid local copy can still be backed up and replaced from a valid cloud snapshot.
+    }
+    if (identical) {
+      mark([]);
+      accept(snapshot);
+    } else {
+      setLinked(false);
+      setPreview(snapshot);
+    }
+  }
+
+  const connect = (next: Connection) => operation(async () => {
+    const client = await authorize(next.clientId, next.deploymentId);
+    const snapshot = await client.read();
+    localStorage.setItem(CONFIG, JSON.stringify(next));
+    setConfig(next);
+    session.current = client;
+    compare(snapshot);
+  });
+
+  async function upload(base: string) {
+    const payload = current.current;
+    if (!countRecords(payload)) throw new Error('已阻止空白資料覆蓋雲端。請先檢查本機資料。');
+    const snapshot = await session.current!.save(payload, base);
+    checkCurrent();
+    if (payload === current.current) mark([]);
+    accept(snapshot);
+  }
+
+  const resolve = (direction: 'upload' | 'download') => operation(async () => {
+    if (!preview || !session.current) throw new Error('請先登入並比對資料。');
+    if (direction === 'upload') {
+      if (!countRecords(current.current) && countRecords(preview.data)) throw new Error('已阻止空白本機資料覆蓋雲端。');
+      validateData(current.current);
+      if (countRecords(preview.data)) downloadBackup(preview.data, 'pms-before-upload');
+      mark(DATA_KEYS);
+      await upload(preview.revision);
+    } else {
+      if (!countRecords(preview.data) && countRecords(current.current)) throw new Error('已阻止空白雲端資料覆蓋本機。');
+      const before = current.current;
+      const latest = await session.current.read();
+      checkCurrent();
+      if (latest.revision !== preview.revision || current.current !== before) throw new Error('資料已變更，請重新比對。');
+      const next = normalize(latest.data);
+      replaceLocal(next);
+      apply(next);
+      mark([]);
+      accept(latest);
+    }
+  });
+
+  const retrySync = () => operation(async () => {
+    if (!session.current || !linked || !revision.current) throw new Error('請到系統設定登入並比對資料。');
+    await upload(revision.current);
+  });
+
+  useEffect(() => {
+    if (!linked || !pendingSyncKeys.length || paused || isLoading) return;
+    timer.current = setTimeout(() => void retrySync(), 800);
+    return () => clearTimeout(timer.current);
+  }, [data, linked, pendingSyncKeys, paused, isLoading]);
+
+  function disconnectGoogleSheets() {
+    if (busy.current) return;
+    clearTimeout(timer.current);
+    session.current = null;
+    revision.current = '';
+    localStorage.removeItem(CONFIG);
+    localStorage.removeItem(LEGACY_URL);
+    setConfig(null);
+    setLinked(false);
+    setPreview(null);
+    setError(null);
+    mark([]);
+  }
+
+  const refreshData = async () => {
+    if (session.current) {
+      await operation(async () => compare(await session.current!.read()));
+    } else {
+      apply(normalize(recoverLocal()));
+      setPendingKeys(pendingKeys());
+      setError(null);
+    }
   };
 
-  return (
-    <DataContext.Provider value={contextValue}>
-      {children}
-    </DataContext.Provider>
-  );
+  const restoreBackup = async (backup: BackupData) => {
+    if (busy.current) throw new Error('同步中，請稍後再試。');
+    clearTimeout(timer.current);
+    checkCurrent();
+    const next = normalize(validateData(backup));
+    setPaused(true);
+    replaceLocal(next);
+    apply(next);
+    // A local restore must never implicitly overwrite the cloud copy.
+    session.current = null;
+    revision.current = '';
+    setLinked(false);
+    setPreview(null);
+    setError(null);
+    if (config) mark(DATA_KEYS);
+  };
+
+  const value: DataContextType = {
+    data, isLoading, error: saveError ?? error, storageMode, pendingSyncKeys, config, preview,
+    connect, resolve, disconnectGoogleSheets, refreshData, retrySync, restoreBackup,
+    exportBackup: () => downloadBackup(current.current),
+    setTenants: setter('tenants'), setProperties: setter('properties'),
+    setContracts: setter('contracts'), setRepairRequests: setter('repairRequests'),
+    setIndividualAssets: setter('individualAssets'), setPotentialTenants: setter('potentialTenants'),
+  };
+  return <DataContext.Provider value={value}>{children}</DataContext.Provider>;
 };
 
 // Hook for using data context
@@ -492,33 +264,33 @@ export function useData(): DataContextType {
   return context;
 }
 
-// 便利 hooks for specific data types
-export function useTenants(): [Tenant[], (tenants: Tenant[] | ((prev: Tenant[]) => Tenant[])) => Promise<void>] {
+// Table-specific hooks
+export function useTenants(): [Tenant[], Setter<'tenants'>] {
   const { data, setTenants } = useData();
   return [data.tenants, setTenants];
 }
 
-export function useProperties(): [Property[], (properties: Property[] | ((prev: Property[]) => Property[])) => Promise<void>] {
+export function useProperties(): [Property[], Setter<'properties'>] {
   const { data, setProperties } = useData();
   return [data.properties, setProperties];
 }
 
-export function useContracts(): [Contract[], (contracts: Contract[] | ((prev: Contract[]) => Contract[])) => Promise<void>] {
+export function useContracts(): [Contract[], Setter<'contracts'>] {
   const { data, setContracts } = useData();
   return [data.contracts, setContracts];
 }
 
-export function useRepairRequests(): [TenantRepairRequest[], (requests: TenantRepairRequest[] | ((prev: TenantRepairRequest[]) => TenantRepairRequest[])) => Promise<void>] {
+export function useRepairRequests(): [TenantRepairRequest[], Setter<'repairRequests'>] {
   const { data, setRepairRequests } = useData();
   return [data.repairRequests, setRepairRequests];
 }
 
-export function useIndividualAssets(): [IndividualAsset[], (assets: IndividualAsset[] | ((prev: IndividualAsset[]) => IndividualAsset[])) => Promise<void>] {
+export function useIndividualAssets(): [IndividualAsset[], Setter<'individualAssets'>] {
   const { data, setIndividualAssets } = useData();
   return [data.individualAssets, setIndividualAssets];
 }
 
-export function usePotentialTenants(): [PotentialTenant[], (tenants: PotentialTenant[] | ((prev: PotentialTenant[]) => PotentialTenant[])) => Promise<void>] {
+export function usePotentialTenants(): [PotentialTenant[], Setter<'potentialTenants'>] {
   const { data, setPotentialTenants } = useData();
   return [data.potentialTenants, setPotentialTenants];
 }

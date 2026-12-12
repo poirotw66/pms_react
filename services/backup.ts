@@ -1,3 +1,4 @@
+import { validateData } from './validate.ts';
 /**
  * 資料備份 / 還原
  *
@@ -76,29 +77,19 @@ export function emptyBackupData(): BackupData {
   };
 }
 
-function parseArray(raw: string | null): any[] {
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-/**
- * 直接從 localStorage 讀出所有資料（不做任何格式轉換），
- * 供備份匯出與崩潰救援使用。
- */
 export function readAllFromLocalStorage(): BackupData {
   const result = emptyBackupData();
-  DATA_KEYS.forEach(key => {
+  for (const key of DATA_KEYS) {
+    const raw = localStorage.getItem(STORAGE_KEYS[key]);
+    if (raw === null) continue;
     try {
-      (result as any)[key] = parseArray(localStorage.getItem(STORAGE_KEYS[key]));
-    } catch (err) {
-      console.error(`讀取本機資料失敗 (${key}):`, err);
+      const rows = JSON.parse(raw);
+      if (!Array.isArray(rows)) throw new Error();
+      result[key] = rows;
+    } catch {
+      throw new Error(`無法解析「${DATA_LABELS[key]}」，已停止載入以免覆蓋原始資料。`);
     }
-  });
+  }
   return result;
 }
 
@@ -128,7 +119,17 @@ function timestampForFilename(): string {
  * 觸發瀏覽器下載備份檔
  */
 export function downloadBackup(data: BackupData, filenamePrefix: string = 'pms-backup'): void {
-  const content = JSON.stringify(createBackupFile(data), null, 2);
+  downloadJson(createBackupFile(data), filenamePrefix);
+}
+
+export function downloadRawRecovery() {
+  const keys = [...Object.values(STORAGE_KEYS), 'pms.restore.previous', 'pms.restore.inProgress'];
+  const raw = Object.fromEntries(keys.map(key => [key, localStorage.getItem(key)]));
+  downloadJson({ format: 'pms-raw-recovery', raw }, 'pms-raw-recovery');
+}
+
+function downloadJson(value: unknown, filenamePrefix: string) {
+  const content = JSON.stringify(value, null, 2);
   const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
   const url = URL.createObjectURL(blob);
 
@@ -142,42 +143,22 @@ export function downloadBackup(data: BackupData, filenamePrefix: string = 'pms-b
   URL.revokeObjectURL(url);
 }
 
-/**
- * 解析備份檔內容。
- *
- * 同時接受兩種格式，避免使用者手上的舊檔案無法還原：
- *   1. 本系統匯出的 { format, version, exportedAt, data: {...} }
- *   2. 直接是 { tenants: [], properties: [], ... } 的扁平物件
- *
- * 只挑出認得的欄位，缺少的資料表視為空陣列，不會因為多了未知欄位就整份拒絕。
- */
+// Both legacy flat files and versioned backups must contain all six tables.
 export function parseBackup(text: string): BackupData {
-  let parsed: any;
+  let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
     throw new Error('檔案不是有效的 JSON 格式');
   }
-
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error('備份檔內容格式不正確');
+  if (parsed && typeof parsed === 'object' && ('data' in parsed || 'format' in parsed || 'version' in parsed)) {
+    if (!('format' in parsed && parsed.format === BACKUP_FORMAT &&
+          'version' in parsed && parsed.version === BACKUP_VERSION && 'data' in parsed)) {
+      throw new Error('不支援此備份格式或版本。');
+    }
+    return validateData(parsed.data);
   }
-
-  const source =
-    parsed.data && typeof parsed.data === 'object' && !Array.isArray(parsed.data)
-      ? parsed.data
-      : parsed;
-
-  const recognised = DATA_KEYS.filter(key => Array.isArray(source[key]));
-  if (recognised.length === 0) {
-    throw new Error('備份檔中找不到任何可辨識的資料表（tenants / properties / contracts ...）');
-  }
-
-  const result = emptyBackupData();
-  recognised.forEach(key => {
-    (result as any)[key] = source[key];
-  });
-  return result;
+  return validateData(parsed);
 }
 
 /**

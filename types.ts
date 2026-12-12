@@ -51,6 +51,7 @@ export interface PaymentRecord {
   amount: number;
   method: string; // e.g., 現金, 轉帳
   isConfirmed: boolean;
+  periodNumber?: number;
 }
 
 export interface AnnualPaymentSchedule {
@@ -68,6 +69,8 @@ export interface Contract {
   rentAmount: number;
   paymentCycle: PaymentCycle;
   paymentRecords: PaymentRecord[];
+  deposit?: number;
+  depositReturned?: number;
   manualStatus?: string; // Manual status override (optional)
   annualDiscount?: boolean; // Annual payment discount (half month free)
   paymentDueDay?: number; // Payment due day (1-31) for monthly/quarterly/semi-annual cycles
@@ -81,6 +84,7 @@ export enum RepairRequestStatus {
 }
 
 export interface TenantRepairRequest {
+  assetId?: string;
   id: string;
   propertyId: string; // Links to Property.id
   tenantId: string; // Links to Tenant.id
@@ -97,6 +101,7 @@ export interface TenantRepairRequest {
 }
 
 export interface IndividualAsset {
+  serialNumber?: string;
   id: string;
   propertyId: string; // Links to Property.id, for association
   purchaseDate: string; // 5-1 資產購買日期

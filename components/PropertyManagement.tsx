@@ -1,3 +1,4 @@
+import { PropertySummary } from './PropertySummary.tsx';
 import React, { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Property, PropertyRepairRecord } from '../types.ts';
@@ -108,6 +109,9 @@ const PropertyManagement: React.FC = () => {
       alert("維修申請日期和維修項目為必填");
       return;
     }
+    if ((currentRepairRecord.cost ?? 0) < 0 || (currentRepairRecord.completionDate && currentRepairRecord.completionDate < currentRepairRecord.requestDate)) {
+      return alert('請確認費用與維修日期。');
+    }
     const newRecord: PropertyRepairRecord = {
       id: crypto.randomUUID(),
       requestDate: currentRepairRecord.requestDate || '',
@@ -134,15 +138,18 @@ const PropertyManagement: React.FC = () => {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (properties.some(p => p.id !== editingId && p.propertyInternalId.trim() === currentProperty.propertyInternalId.trim())) {
+      return alert('物件編號已使用。');
+    }
     const propertyToSave: Property = {
       ...currentProperty,
       repairHistory: currentProperty.repairHistory || [] 
     };
 
     if (editingId) {
-      setProperties(properties.map(p => p.id === editingId ? { ...propertyToSave, id: editingId } : p));
+      if (!setProperties(properties.map(p => p.id === editingId ? { ...propertyToSave, id: editingId } : p))) return;
     } else {
-      setProperties([...properties, { ...propertyToSave, id: crypto.randomUUID() }]);
+      if (!setProperties([...properties, { ...propertyToSave, id: crypto.randomUUID() }])) return;
     }
     closeModal();
   };
@@ -153,6 +160,8 @@ const PropertyManagement: React.FC = () => {
     const label = property ? `${property.propertyInternalId} ${property.address}`.trim() : id;
     const message = buildDeleteConfirmMessage('物件', label, references);
 
+    if (references.length) return alert(message);
+    if (property?.repairHistory?.length) return alert('此物件有維修履歷，請保留物件紀錄。');
     if (window.confirm(message)) {
       setProperties(properties.filter(p => p.id !== id));
     }
@@ -229,11 +238,11 @@ const PropertyManagement: React.FC = () => {
                     <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor">
                       <path strokeLinecap="round" strokeLinejoin="round" d="M20.25 7.5l-.625 10.632a2.25 2.25 0 0 1-2.247 2.118H6.622a2.25 2.25 0 0 1-2.247-2.118L3.75 7.5M10.5 11.25h3M12 15V7.5" />
                     </svg>
-                    {prop.assetInventory?.length || 0} 項資產
+                    {individualAssets.filter(a => a.propertyId === prop.id).length} 項資產
                   </span>
                   <span className="flex items-center gap-1">
                     <WrenchScrewdriverIcon className="w-4 h-4" />
-                    {prop.repairHistory?.length || 0} 筆維修
+                    {(prop.repairHistory?.length || 0) + repairRequests.filter(r => r.propertyId === prop.id).length} 筆維修與報修
                   </span>
                 </div>
               </div>
@@ -262,14 +271,14 @@ const PropertyManagement: React.FC = () => {
             <FormGroup title="基本資訊">
               <Input label="物件編號" name="propertyInternalId" value={currentProperty.propertyInternalId} onChange={handleInputChange} placeholder="例：A001" required />
               <Input label="物件地址" name="address" value={currentProperty.address} onChange={handleInputChange} placeholder="請輸入完整地址" required />
-              <Input label="物件坪數" name="sizeInPings" type="number" step="0.01" value={currentProperty.sizeInPings === 0 ? '' : String(currentProperty.sizeInPings)} onChange={handleInputChange} placeholder="請輸入坪數" required />
+              <Input label="物件坪數" name="sizeInPings" min="0.01" type="number" step="0.01" value={currentProperty.sizeInPings === 0 ? '' : String(currentProperty.sizeInPings)} onChange={handleInputChange} placeholder="請輸入坪數" required />
             </FormGroup>
 
             <FormGroup title="物件詳情">
               <div className="mb-5">
                 <h4 className="text-sm font-semibold text-primary-400 mb-4 flex items-center gap-2">
                   <span className="w-1 h-4 bg-primary-500 rounded-full"></span>
-                  1.物件資產明細-提供勾選設備及家具內容
+                  1.設備、家具與生活機能
                 </h4>
                 
                 {/* Equipment Section */}
@@ -401,11 +410,12 @@ const PropertyManagement: React.FC = () => {
               </div>
             </div>
             
+            <PropertySummary propertyId={currentProperty.id} />
             {/* Asset Inventory */}
             <div>
               <h4 className="text-sm font-semibold text-primary-400 mb-3 flex items-center gap-2">
                 <span className="w-1 h-4 bg-primary-500 rounded-full"></span>
-                物件資產明細
+                設備、家具與生活機能
               </h4>
               {currentProperty.assetInventory && currentProperty.assetInventory.length > 0 ? (
                 <div className="flex flex-wrap gap-2">
@@ -414,7 +424,7 @@ const PropertyManagement: React.FC = () => {
                   ))}
                 </div>
               ) : (
-                <p className="text-sm text-surface-500">無資產明細</p>
+                <p className="text-sm text-surface-500">尚未勾選</p>
               )}
             </div>
             

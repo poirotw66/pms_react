@@ -7,6 +7,8 @@ import { Modal } from './common/Modal.tsx';
 import { Input, Button, FormGroup, Card } from './common/FormControls.tsx';
 import { PlusIcon, EditIcon, DeleteIcon, ViewIcon, DEFAULT_TENANT, UsersIcon } from '../constants.tsx';
 
+const maskId = (id: string) => id ? '••••••' + (id.length > 4 ? id.slice(-4) : '') : '未登錄';
+
 const TenantManagement: React.FC = () => {
   const [tenants, setTenants] = useTenants();
   const [contracts] = useContracts();
@@ -66,9 +68,9 @@ const TenantManagement: React.FC = () => {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (editingId) {
-      setTenants(tenants.map(t => t.id === editingId ? { ...currentTenant, id: editingId } : t));
+      if (!setTenants(tenants.map(t => t.id === editingId ? { ...currentTenant, id: editingId } : t))) return;
     } else {
-      setTenants([...tenants, { ...currentTenant, id: crypto.randomUUID() }]);
+      if (!setTenants([...tenants, { ...currentTenant, id: crypto.randomUUID() }])) return;
     }
     closeModal();
   };
@@ -78,6 +80,7 @@ const TenantManagement: React.FC = () => {
     const references = findTenantReferences(id, { contracts, repairRequests });
     const message = buildDeleteConfirmMessage('承租人', tenant?.name || id, references);
 
+    if (references.length) return alert(message);
     if (window.confirm(message)) {
       setTenants(tenants.filter(t => t.id !== id));
     }
@@ -87,7 +90,7 @@ const TenantManagement: React.FC = () => {
   const filteredTenants = tenants.filter(tenant => 
     tenant.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
     tenant.phone.includes(searchTerm) ||
-    tenant.idNumber.includes(searchTerm)
+    maskId(tenant.idNumber).includes(searchTerm)
   );
 
   return (
@@ -120,7 +123,7 @@ const TenantManagement: React.FC = () => {
             <thead>
               <tr>
                 <th className="px-6 py-4 text-left text-xs font-semibold text-surface-400 uppercase tracking-wider">承租人</th>
-                <th className="px-6 py-4 text-left text-xs font-semibold text-surface-400 uppercase tracking-wider hidden md:table-cell">身份證字號</th>
+                <th className="px-6 py-4 text-left text-xs font-semibold text-surface-400 uppercase tracking-wider hidden md:table-cell">身分證字號</th>
                 <th className="px-6 py-4 text-left text-xs font-semibold text-surface-400 uppercase tracking-wider">連絡電話</th>
                 <th className="px-6 py-4 text-left text-xs font-semibold text-surface-400 uppercase tracking-wider hidden lg:table-cell">工作資訊</th>
                 <th className="px-6 py-4 text-right text-xs font-semibold text-surface-400 uppercase tracking-wider">操作</th>
@@ -158,7 +161,7 @@ const TenantManagement: React.FC = () => {
                       </div>
                     </td>
                     <td className="px-6 py-4 text-sm text-surface-400 hidden md:table-cell">
-                      {tenant.idNumber}
+                      {maskId(tenant.idNumber)}
                     </td>
                     <td className="px-6 py-4 text-sm text-surface-400 hidden sm:table-cell">
                       {tenant.phone}
@@ -231,12 +234,13 @@ const TenantManagement: React.FC = () => {
                 required 
               />
               <Input 
-                label="身份證字號" 
-                name="idNumber" 
-                value={currentTenant.idNumber} 
-                onChange={handleInputChange} 
-                placeholder="請輸入身份證字號"
-                required 
+                label="身分證字號（選填）"
+                name="idNumber"
+                type="password"
+                autoComplete="off"
+                value={currentTenant.idNumber ?? ''}
+                onChange={handleInputChange}
+                hint="只有必要時才填寫。瀏覽器與匯出的備份仍會保留完整內容。"
               />
               <Input 
                 label="連絡電話" 
@@ -329,8 +333,8 @@ const TenantManagement: React.FC = () => {
             {/* Details Grid */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="p-4 rounded-xl bg-surface-800/50 border border-white/5">
-                <p className="text-xs text-surface-500 mb-1">身份證字號</p>
-                <p className="text-sm font-medium text-white">{currentTenant.idNumber}</p>
+                <p className="text-xs text-surface-500 mb-1">身分證字號</p>
+                <p className="text-sm font-medium text-white">{maskId(currentTenant.idNumber)}</p>
               </div>
               <div className="p-4 rounded-xl bg-surface-800/50 border border-white/5">
                 <p className="text-xs text-surface-500 mb-1">連絡電話</p>

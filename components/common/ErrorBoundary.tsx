@@ -1,5 +1,5 @@
 import React from 'react';
-import { downloadBackup, readAllFromLocalStorage, countRecords } from '../../services/backup.ts';
+import { downloadRawRecovery, downloadBackup, readAllFromLocalStorage, countRecords } from '../../services/backup.ts';
 
 interface ErrorBoundaryProps {
   children: React.ReactNode;
@@ -22,13 +22,14 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
     return { error };
   }
 
-  componentDidCatch(error: Error, info: React.ErrorInfo) {
-    console.error('應用程式發生未預期的錯誤:', error, info.componentStack);
+  componentDidCatch(_error: Error, info: React.ErrorInfo) {
+    console.error('Application render failed', info.componentStack);
   }
 
   private handleDownloadBackup = () => {
     try {
-      downloadBackup(readAllFromLocalStorage(), 'pms-rescue');
+      if (this.canReadTables()) downloadBackup(readAllFromLocalStorage(), 'pms-rescue');
+      else downloadRawRecovery();
     } catch (err: any) {
       window.alert(`備份下載失敗：${err?.message || '未知錯誤'}`);
     }
@@ -38,12 +39,23 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
     window.location.reload();
   };
 
+  private canReadTables() {
+    try {
+      if (localStorage.getItem('pms.restore.inProgress')) return false;
+      readAllFromLocalStorage();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   render() {
     const { error } = this.state;
     if (!error) {
       return this.props.children;
     }
 
+    const readable = this.canReadTables();
     let recordCount = 0;
     try {
       recordCount = countRecords(readAllFromLocalStorage());
@@ -76,7 +88,8 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
 
           <div className="p-3 rounded-xl bg-info-500/10 border border-info-500/20">
             <p className="text-sm text-info-400">
-              目前本機儲存共有 <span className="font-semibold">{recordCount}</span> 筆資料可供備份。
+              {readable ? `本機共有 ${recordCount} 筆資料可供備份。`
+                : '資料損毀或還原中斷。可先下載原始資料，修復後才能匯入。請妥善保護檔案中的個資。'}
             </p>
           </div>
 
@@ -85,7 +98,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
               onClick={this.handleDownloadBackup}
               className="inline-flex items-center justify-center px-5 py-2.5 text-sm font-medium rounded-xl bg-primary-600 hover:bg-primary-500 text-white transition-colors"
             >
-              下載資料備份
+              {readable ? '下載資料備份' : '下載原始資料'}
             </button>
             <button
               onClick={this.handleReload}

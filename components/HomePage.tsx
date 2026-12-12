@@ -1,9 +1,13 @@
+import { summarize } from '../lib/portfolio.ts';
+import { duplicateReceipts } from '../lib/payments.ts';
+import { localDate, startOfDay, daysBetween } from '../lib/dates.ts';
+
 import React, { useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useData, useTenants, useProperties, useContracts, useRepairRequests } from '../contexts/DataContext.tsx';
 import { RepairRequestStatus, Page } from '../types.ts';
 import { NAV_ITEMS, CalendarDaysIcon, BuildingOfficeIcon, UsersIcon, WrenchScrewdriverIcon, DocumentTextIcon, PlusIcon, ExclamationTriangleIcon } from '../constants.tsx';
-import { getOverduePeriods } from '../lib/rentPeriods.ts';
+import { getOverduePeriods, hasMissingAnnualSchedule } from '../lib/rentPeriods.ts';
 
 // Chevron Right Icon
 const ChevronRightIcon: React.FC<React.SVGProps<SVGSVGElement>> = (props) => (
@@ -12,16 +16,9 @@ const ChevronRightIcon: React.FC<React.SVGProps<SVGSVGElement>> = (props) => (
   </svg>
 );
 
-// Arrow Trending Up Icon
-const TrendingUpIcon: React.FC<React.SVGProps<SVGSVGElement>> = (props) => (
-  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" {...props}>
-    <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 18 9 11.25l4.306 4.306a11.95 11.95 0 0 1 5.814-5.518l2.74-1.22m0 0-5.94-2.281m5.94 2.28-2.28 5.941" />
-  </svg>
-);
-
 const HomePage: React.FC = () => {
   const navigate = useNavigate();
-  const { storageMode, isLoading } = useData();
+  const { data, storageMode, isLoading, pendingSyncKeys, error } = useData();
   const [contracts] = useContracts();
   const [tenants] = useTenants();
   const [properties] = useProperties();
@@ -32,22 +29,23 @@ const HomePage: React.FC = () => {
 
   const EXPIRY_THRESHOLD_DAYS = 60;
 
-  // 以「今天」為基準的衍生資料，改用 useMemo 直接算出，
-  // 不再透過 useEffect + setState 多繞一次 render。
-  const today = useMemo(() => {
-    const now = new Date();
-    now.setHours(0, 0, 0, 0);
-    return now;
+  const [day, setDay] = React.useState(() => localDate());
+  React.useEffect(() => {
+    const id = window.setInterval(() => setDay(localDate()), 60000);
+    return () => window.clearInterval(id);
   }, []);
+  const today = useMemo(() => startOfDay(day), [day]);
+  const totals = useMemo(() => summarize(data, today), [data, today]);
+  const duplicates = useMemo(() => duplicateReceipts(contracts), [contracts]);
 
   // 即將到期的合約
   const expiringContracts = useMemo(() => {
     return contracts
       .filter(contract => {
         if (!contract.endDate) return false;
-        const endDate = new Date(contract.endDate);
+        const endDate = startOfDay(contract.endDate);
         endDate.setHours(0, 0, 0, 0);
-        const diffDays = Math.ceil((endDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+        const diffDays = daysBetween(today, endDate);
         return diffDays >= 0 && diffDays <= EXPIRY_THRESHOLD_DAYS;
       })
       .sort((a, b) => new Date(a.endDate).getTime() - new Date(b.endDate).getTime());
@@ -63,7 +61,7 @@ const HomePage: React.FC = () => {
         return {
           contract,
           periods,
-          totalAmount: periods.reduce((sum, period) => sum + (period.amount || 0), 0),
+          totalAmount: periods.reduce((sum, period) => sum + period.balance, 0),
           earliestDueDate: periods.length > 0 ? periods[0].dueDate : null,
         };
       })
@@ -75,14 +73,9 @@ const HomePage: React.FC = () => {
       });
   }, [contracts, tenants, today]);
 
-  const activeContractsCount = contracts.filter(c => {
-    const today = new Date();
-    today.setHours(0,0,0,0);
-    const endDate = new Date(c.endDate);
-    endDate.setHours(0,0,0,0);
-    return endDate >= today;
-  }).length;
-
+  const activeContractsCount = totals.leases.length;
+  const futureLeases = contracts.filter(c => c.startDate > day).length;
+  const missingSchedules = contracts.filter(hasMissingAnnualSchedule).length;
   const pendingRepairRequestsCount = repairRequests.filter(
     req => req.status === RepairRequestStatus.PENDING || req.status === RepairRequestStatus.IN_PROGRESS
   ).length;
@@ -111,13 +104,6 @@ const HomePage: React.FC = () => {
         <div className={`w-14 h-14 rounded-2xl bg-gradient-to-br ${gradientFrom} ${gradientTo} flex items-center justify-center shadow-lg`}>
           <Icon className="w-7 h-7 text-white" />
         </div>
-      </div>
-      <div className="mt-4 flex items-center gap-2 text-xs">
-        <span className="flex items-center gap-1 text-primary-400">
-          <TrendingUpIcon className="w-3 h-3" />
-          穩定
-        </span>
-        <span className="text-surface-500">相較上月</span>
       </div>
     </div>
   );
@@ -159,9 +145,9 @@ const HomePage: React.FC = () => {
 
   // Calculate days until expiry
   const getDaysUntilExpiry = (endDate: string) => {
-    const end = new Date(endDate);
+    const end = startOfDay(endDate);
     end.setHours(0, 0, 0, 0);
-    return Math.ceil((end.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+    return daysBetween(today, end);
   };
 
   return (
@@ -188,6 +174,12 @@ const HomePage: React.FC = () => {
         </div>
       )}
 
+      {duplicates.size > 0 && <button className="alert-warning text-left text-warning-400 p-4 rounded-xl mb-4 w-full" onClick={() => navigate('/contracts')}>
+        {duplicates.size} 筆跨合約重複收款，以下統計包含原始紀錄。前往合約核對 →
+      </button>}
+      {missingSchedules > 0 && <button className="text-left text-warning-400 bg-warning-500/10 p-4 rounded-xl mb-4 w-full" onClick={() => navigate('/contracts')}>
+        {missingSchedules} 份年繳合約缺少收款排程，應收及欠款統計尚未包含這些合約。前往合約補登 →
+      </button>}
       {/* Stats Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 lg:gap-6 mb-8">
         <StatCard 
@@ -228,6 +220,19 @@ const HomePage: React.FC = () => {
         />
       </div>
 
+      <section className="glass-card p-5 rounded-2xl mb-6">
+        <div className="flex flex-wrap gap-2 justify-between mb-4">
+          <h3 className="text-white font-semibold">{today.getMonth() + 1} 月租金</h3>
+          <span className="text-sm text-surface-300">待入住 {futureLeases} 份合約 · 目前空置 {totals.vacant} 間 · 出租率 {properties.length ? Math.round(100 * (1 - totals.vacant / properties.length)) + '%' : '—'}</span>
+        </div>
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          {Object.entries({'本月應收': totals.due, '本月入帳': totals.received, '本月各期餘額': totals.outstanding, '累計到期未收': totals.arrears}).map(([label, value]) =>
+            <div key={label}><p className="text-xs text-surface-400">{label}</p>
+              <strong className={label === '累計到期未收' && value ? 'text-danger-400 text-xl' : 'text-white text-xl'}>${value.toLocaleString()}</strong>
+            </div>)}
+        </div>
+        <p className="text-xs text-surface-400 mt-4">入帳按實收日期統計，含補繳與預繳。各期餘額依應收日統計，含本月尚未到期的租金。</p>
+      </section>
       {/* Main Content Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Expiring Contracts Card */}
@@ -285,7 +290,6 @@ const HomePage: React.FC = () => {
               <div className="empty-state py-8">
                 <CalendarDaysIcon className="empty-state-icon w-16 h-16" />
                 <p className="text-surface-400">目前沒有即將到期的合約</p>
-                <p className="text-xs text-surface-500 mt-1">所有合約狀態良好</p>
               </div>
             )}
           </div>
@@ -317,7 +321,7 @@ const HomePage: React.FC = () => {
             <div className="flex items-center gap-2 text-xs">
               <span className="w-2 h-2 rounded-full bg-primary-500 animate-pulse"></span>
               <span className="text-surface-400">系統狀態：</span>
-              <span className="text-primary-400">運作正常</span>
+              <span className="text-primary-400">{error ? '請檢查設定' : pendingSyncKeys.length ? '尚未同步' : storageMode === 'googleSheets' ? '已同步' : '本機儲存'}</span>
             </div>
           </div>
         </div>
@@ -331,7 +335,7 @@ const HomePage: React.FC = () => {
               </div>
               <div>
                 <h2 className="text-lg font-semibold text-white">租金尚未繳交</h2>
-                <p className="text-xs text-surface-500">應收日已過但尚未收款（含月/季/半年/年繳）</p>
+                <p className="text-xs text-surface-500">截至今天尚未收齊，含已到期合約</p>
               </div>
             </div>
             {overduePayments.length > 0 && (
@@ -352,7 +356,7 @@ const HomePage: React.FC = () => {
                       <div className="flex-1">
                         <p className="text-sm font-medium text-white mb-1">
                           {contract.contractInternalId}
-                          <span className="ml-2 text-xs font-normal text-surface-400">{contract.paymentCycle}</span>
+                          <span className="ml-2 text-xs font-normal text-surface-400">{contract.paymentCycle}{contract.endDate < day ? ' · 已到期' : ''}</span>
                         </p>
                         <p className="text-xs text-surface-400 mb-0.5">
                           <span className="text-surface-500">物件：</span>{getPropertyAddress(contract.propertyId)}
@@ -386,50 +390,23 @@ const HomePage: React.FC = () => {
                     <path strokeLinecap="round" strokeLinejoin="round" d="m4.5 12.75 6 6 9-13.5" />
                   </svg>
                 </div>
-                <p className="text-surface-400">目前沒有逾期未收的租金</p>
-                <p className="text-xs text-surface-500 mt-1">保持良好的收款記錄</p>
+                <p className="text-surface-400">已排程的租金目前沒有到期未收款項</p>
               </div>
             )}
           </div>
         </div>
 
-        {/* Recent Activity Placeholder */}
-        <div className="glass-card rounded-2xl overflow-hidden animate-slide-up" style={{ animationDelay: '500ms' }}>
-          <div className="p-6 border-b border-white/5">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-info-500/10 flex items-center justify-center">
-                <svg className="w-5 h-5 text-info-400" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
-                </svg>
-              </div>
-              <div>
-                <h2 className="text-lg font-semibold text-white">系統資訊</h2>
-                <p className="text-xs text-surface-500">版本與公告</p>
-              </div>
-            </div>
-          </div>
-          
-          <div className="p-4 space-y-4">
-            <div className="p-3 rounded-lg bg-surface-800/50 border border-white/5">
-              <p className="text-xs text-surface-500 mb-1">系統版本</p>
-              <p className="text-sm font-medium text-white">v2.0.0</p>
-            </div>
-            <div className="p-3 rounded-lg bg-surface-800/50 border border-white/5">
-              <p className="text-xs text-surface-500 mb-1">儲存模式</p>
-              <p className="text-sm font-medium text-white">
-                {storageMode === 'googleSheets' ? 'Google Sheets 雲端' : '本機瀏覽器'}
-              </p>
-            </div>
-            <div className="p-3 rounded-lg bg-primary-500/10 border border-primary-500/20">
-              <p className="text-xs text-primary-400 mb-1">公告</p>
-              <p className="text-sm text-surface-300">
-                {storageMode === 'googleSheets' 
-                  ? '已連接 Google Sheets，資料將自動同步。'
-                  : '點擊設定可連接 Google Sheets 雲端儲存。'}
-              </p>
-            </div>
-          </div>
-        </div>
+        <section className="glass-card rounded-2xl p-6 space-y-4">
+          <h3 className="text-lg font-semibold text-white">{today.getFullYear()} 年收支</h3>
+          {Object.entries({'租金入帳': totals.income, '已結案維修': totals.repairs, '購入設備': totals.purchases, '收支差額': totals.net}).map(([label, value]) =>
+            <div key={label} className="flex justify-between gap-2 text-sm text-surface-300"><span>{label}</span><strong>${value.toLocaleString()}</strong></div>)}
+          <p className="text-xs text-surface-400">統計至今天。維修依完成日計入，未含押金、稅費或貸款。</p>
+          <h4 className="text-primary-400 font-medium border-t border-white/10 pt-4">30 天內保固到期 · {totals.expiring.length} 件</h4>
+          {totals.expiring.map(asset => <button className="block text-sm text-left" key={asset.id}
+            onClick={() => navigate('/property-assets?property=' + encodeURIComponent(asset.propertyId))}>
+            {asset.nameBrandModel} · {getPropertyAddress(asset.propertyId)} →
+          </button>)}
+        </section>
       </div>
     </div>
   );

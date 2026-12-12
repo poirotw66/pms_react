@@ -52,16 +52,16 @@ describe('calculateRentPeriods — 期間切分', () => {
     expect(iso(periods[11].endDate)).toBe('2025-12-31');
   });
 
-  it('月繳：合約自月底起算時，首期只涵蓋當天，次期才回到整月', () => {
+  it('anchors month-end leases to the original start day', () => {
     const periods = calculateRentPeriods(
       makeContract({ startDate: '2025-01-31', endDate: '2025-04-30' }),
       d('2025-06-15')
     );
 
     expect(iso(periods[0].startDate)).toBe('2025-01-31');
-    expect(iso(periods[0].endDate)).toBe('2025-01-31');
-    expect(iso(periods[1].startDate)).toBe('2025-02-01');
-    expect(iso(periods[1].endDate)).toBe('2025-02-28');
+    expect(iso(periods[0].endDate)).toBe('2025-02-27');
+    expect(iso(periods[1].startDate)).toBe('2025-02-28');
+    expect(iso(periods[1].endDate)).toBe('2025-03-30');
   });
 
   it('月繳：跨年不會斷開，2 月天數正確', () => {
@@ -126,23 +126,23 @@ describe('calculateRentPeriods — 應收日', () => {
     expect(iso(periods[0].dueDate)).toBe('2025-01-01');
   });
 
-  it('季繳：應收日為該期開始當月的 1 號', () => {
+  it('uses the configured quarterly due day', () => {
     // 合約自 2 月起算：第一期從 2 月開始，應收日就在 2 月，不再回推到日曆季的 1 月
     const periods = calculateRentPeriods(
       makeContract({ startDate: '2025-02-01', paymentCycle: PaymentCycle.QUARTERLY, paymentDueDay: 10 }),
       d('2025-06-15')
     );
-    expect(iso(periods[0].dueDate)).toBe('2025-02-01');
-    expect(iso(periods[1].dueDate)).toBe('2025-05-01');
+    expect(iso(periods[0].dueDate)).toBe('2025-02-10');
+    expect(iso(periods[1].dueDate)).toBe('2025-05-10');
   });
 
-  it('半年繳：應收日為該期開始當月的 1 號', () => {
+  it('uses the configured semiannual due day', () => {
     const periods = calculateRentPeriods(
       makeContract({ paymentCycle: PaymentCycle.SEMIANNUALLY, paymentDueDay: 15 }),
       d('2025-06-15')
     );
-    expect(iso(periods[0].dueDate)).toBe('2025-01-01');
-    expect(iso(periods[1].dueDate)).toBe('2025-07-01');
+    expect(iso(periods[0].dueDate)).toBe('2025-01-15');
+    expect(iso(periods[1].dueDate)).toBe('2025-07-15');
   });
 
   it('季繳／半年繳的應收日一定落在該期所屬的月份（修正前會早於該期數個月）', () => {
@@ -159,9 +159,9 @@ describe('calculateRentPeriods — 應收日', () => {
     );
 
     expect(iso(periods[0].startDate)).toBe('2025-05-03');
-    expect(iso(periods[0].dueDate)).toBe('2025-05-01');
-    expect(iso(periods[1].startDate)).toBe('2025-11-01');
-    expect(iso(periods[1].dueDate)).toBe('2025-11-01');
+    expect(iso(periods[0].dueDate)).toBe('2025-05-03');
+    expect(iso(periods[1].startDate)).toBe('2025-11-03');
+    expect(iso(periods[1].dueDate)).toBe('2025-11-03');
 
     // 每一期的應收日都不得早於該期開始的月份
     periods.forEach(period => {
@@ -331,7 +331,7 @@ describe('getOverduePeriods — 全繳別的逾期判定', () => {
     );
 
     expect(overdue.length).toBeGreaterThan(0);
-    expect(iso(overdue[0].dueDate)).toBe('2025-01-01');
+    expect(iso(overdue[0].dueDate)).toBe('2025-01-05');
   });
 
   it('半年繳也會被納入逾期判定', () => {
@@ -373,11 +373,11 @@ describe('getOverduePeriods — 全繳別的逾期判定', () => {
     expect(overdue.map(p => p.periodNumber)).toContain(1); // 第 1 期已開始且未繳
   });
 
-  it('尚未生效或已到期的合約不列入提醒', () => {
+  it('retains unpaid balances after expiration', () => {
     const contract = makeContract({ paymentDueDay: 5 });
 
     expect(getOverduePeriods(contract, d('2024-12-01'))).toHaveLength(0); // 尚未生效
-    expect(getOverduePeriods(contract, d('2026-01-01'))).toHaveLength(0); // 已到期
+    expect(getOverduePeriods(contract, d('2026-01-01'))).toHaveLength(12);
   });
 });
 
@@ -393,15 +393,15 @@ describe('hasPaymentAmountMismatch', () => {
     expect(hasPaymentAmountMismatch(contract)).toBe(false);
   });
 
-  it('月繳：金額不是整數倍時判定為異常', () => {
+  it('accepts an allocated partial monthly receipt', () => {
     const contract = makeContract({ paymentRecords: [payment({ id: 'r1', amount: 7500 })] });
-    expect(hasPaymentAmountMismatch(contract)).toBe(true);
+    expect(hasPaymentAmountMismatch(contract)).toBe(false);
   });
 
-  it('季繳：合計需等於三個月租金', () => {
+  it('accepts both full and partial quarterly payments', () => {
     const base = { paymentCycle: PaymentCycle.QUARTERLY };
     expect(hasPaymentAmountMismatch(makeContract({ ...base, paymentRecords: [payment({ id: 'r1', amount: 30000 })] }))).toBe(false);
-    expect(hasPaymentAmountMismatch(makeContract({ ...base, paymentRecords: [payment({ id: 'r1', amount: 20000 })] }))).toBe(true);
+    expect(hasPaymentAmountMismatch(makeContract({ ...base, paymentRecords: [payment({ id: 'r1', amount: 20000 })] }))).toBe(false);
   });
 
   it('年繳：有折扣時預期為 11.5 個月租金', () => {
@@ -463,9 +463,9 @@ describe('getContractStatus', () => {
     expect(isContractExpiringSoon('2025-12-31', d('2025-10-01'))).toBe(false);
   });
 
-  it('金額異常優先於收款狀態', () => {
+  it('distinguishes partial collections from invalid payments', () => {
     const contract = makeContract({ paymentRecords: [payment({ id: 'r1', amount: 7500 })] });
-    expect(getContractStatus(contract, d('2025-06-15')).label).toBe('款項異常');
+    expect(getContractStatus(contract, d('2025-06-15')).label).toBe('部分收款');
   });
 
   it('有逾期未繳 → 待收款', () => {
@@ -521,19 +521,22 @@ describe('getContractStatus', () => {
     expect(getContractStatus(contract, d('2025-03-01')).label).toBe('未到時間');
   });
 
-  it('年繳：收款對不上任何一筆排程時仍判為款項異常', () => {
+  it('retains a partially paid annual installment and flags unmatched dates', () => {
     const contract = makeContract({
       paymentCycle: PaymentCycle.ANNUALLY,
       annualPaymentDates: [
         { date: '2025-01-10', amount: 60000 },
         { date: '2025-07-10', amount: 60000 },
       ],
-      // 金額對不上任何一筆排程
       paymentRecords: [payment({ id: 'r1', paymentDate: '2025-01-10', amount: 45000 })],
     });
 
-    expect(hasPaymentAmountMismatch(contract)).toBe(true);
-    expect(getContractStatus(contract, d('2025-03-01')).label).toBe('款項異常');
+    const today = d('2025-03-01');
+    expect(getOverduePeriods(contract, today).map(p => p.balance)).toEqual([15000]);
+    expect(getContractStatus(contract, today).label).toBe('部分收款');
+    const unmatched = { ...contract, paymentRecords: [payment({ id: 'r2', paymentDate: '2025-02-25', amount: 45000 })] };
+    expect(hasPaymentAmountMismatch(unmatched, today)).toBe(true);
+    expect(getContractStatus(unmatched, today).label).toBe('款項異常');
   });
 
   it('年繳：兩筆排程都繳齊後為正常', () => {

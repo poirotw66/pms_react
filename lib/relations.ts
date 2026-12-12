@@ -102,8 +102,6 @@ export function buildDeleteConfirmMessage(
 
   return (
     `「${name}」目前仍被以下紀錄參照：\n\n${details}\n\n` +
-    `刪除後這些紀錄會找不到對應的${subject}，畫面上將顯示為 N/A，且無法自動還原。\n` +
-    '建議先處理或刪除上列紀錄，再刪除此筆資料。\n\n' +
-    '仍要繼續刪除嗎？'
+    '為保留歷史紀錄，目前無法刪除。'
   );
 }
