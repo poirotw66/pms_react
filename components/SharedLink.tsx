@@ -20,6 +20,7 @@ export function SharedLink() {
       </a> : <span className="inline-block rounded-xl bg-surface-800 px-5 py-3 text-sm text-surface-400">
         在新分頁開啟共用系統 ↗
       </span>}
+      <p className="mt-3 text-xs text-surface-400">若 Google 顯示「目前無法開啟這個檔案」，請用無痕視窗開啟共用連結，只登入受邀帳號。</p>
     </FormGroup>
   );
 }

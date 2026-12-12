@@ -36,3 +36,13 @@ function sharedRequest(request) {
     return { error: known.includes(err.message) ? err.message : 'SYNC_FAILED' };
   }
 }
+
+// Run from the editor as the owner. Report counts without exposing rows or identifiers.
+function verifySharedRead() {
+  ownerSpreadsheet_();
+  const reply = sharedRequest({ action: 'read' });
+  if (reply.error) throw new Error(reply.error);
+  const snapshot = JSON.parse(reply.result);
+  const counts = TABLES.map(key => key + '=' + snapshot.data[key].length);
+  console.log('PMS read: ' + counts.join(', '));
+}
