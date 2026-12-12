@@ -68,7 +68,7 @@ function SharedApp() {
 
   if (!snapshot) return <main className="mx-auto max-w-lg px-6 py-12">
     <h1 className="text-xl font-semibold">共用物業系統</h1>
-    <p className="my-4 text-surface-300" role="status">{error ?? '正在核對帳號及讀取 Google 試算表…'}</p>
+    <p className="my-4 text-surface-300" role="status">{error ?? (import.meta.env.PMS_LINKS ? '正在開啟共用物業資料…' : '正在核對帳號及讀取 Google 試算表…')}</p>
     {error && <button className="rounded-lg bg-primary-600 px-4 py-2" onClick={() => sync(false)}>重新連線</button>}
   </main>;
 

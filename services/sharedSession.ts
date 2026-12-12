@@ -8,14 +8,30 @@ type Bridge = (request: Request) => Promise<Reply>;
 interface Runner {
   withSuccessHandler(resolve: (reply: Reply) => void): Runner;
   withFailureHandler(reject: () => void): Runner;
-  sharedRequest(request: Request): void;
+  sharedRequest(request: Request & { token?: string }): void;
+}
+
+interface ScriptClient {
+  run: Runner;
+  url: { getLocation: (callback: (location: { hash: string }) => void) => void };
+}
+
+export function linkToken(hash: string) {
+  if (!/^[A-Za-z0-9_-]{43}$/.test(hash)) throw new AccessDenied('請使用完整的私人連結開啟，包含 # 後面的部分。');
+  return hash;
 }
 
 const send: Bridge = request => new Promise((resolve, reject) => {
   const fail = () => reject(new Error('連線中斷，請先確認試算表內容，再決定是否重試。'));
-  const runner = (window as Window & { google?: { script?: { run?: Runner } } }).google?.script?.run;
-  if (!runner) return fail();
-  runner.withSuccessHandler(resolve).withFailureHandler(fail).sharedRequest(request);
+  const script = (window as Window & { google?: { script?: ScriptClient } }).google?.script;
+  if (!script?.run) return fail();
+  const runner = script.run.withSuccessHandler(resolve).withFailureHandler(fail);
+  if (!import.meta.env.PMS_LINKS) return runner.sharedRequest(request);
+  script.url.getLocation(location => {
+    try {
+      runner.sharedRequest({ ...request, token: linkToken(location.hash) });
+    } catch (err) { reject(err); }
+  });
 });
 
 export class AccessDenied extends Error {}
@@ -25,7 +41,9 @@ export function sharedSession(bridge: Bridge = send) {
   async function run(request: Request): Promise<Snapshot & { email: string }> {
     const reply = await bridge(request);
     if ('error' in reply) {
-      if (reply.error === 'FORBIDDEN') throw new AccessDenied('此帳號已無權操作。請使用受邀的 Google 帳號重新開啟。');
+      if (reply.error === 'FORBIDDEN') throw new AccessDenied(import.meta.env.PMS_LINKS
+        ? '私人連結無效或已停用，請向管理員取得新連結。'
+        : '此帳號已無權操作。請使用受邀的 Google 帳號重新開啟。');
       if (reply.error === 'CONFLICT') throw new Error('雲端已有其他變更，已停止寫入。請記下本次修改，再重新載入。');
       if (reply.error === 'EMPTY_OVERWRITE') throw new Error('已阻止清空全部共用資料。');
       if (reply.error === 'ROW_TOO_LONG') throw new Error('單筆資料超過試算表上限。');
